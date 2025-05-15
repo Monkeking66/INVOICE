@@ -12,17 +12,61 @@ import Link from "next/link"
 import { Money } from "@/components/ui/money"
 import { supabase } from "@/lib/supabaseClient"
 
+// Define interface for the displayed invoice
+interface InvoiceDisplay {
+  id: string;
+  number: string | null;
+  amount: number;
+  issue_date: string;
+  due_date: string;
+  status: string;
+  client_name: string;
+  client_phone: string;
+  client_email: string;
+}
+
 export default function InvoicesPage() {
   const [selectedInvoices, setSelectedInvoices] = useState<string[]>([])
-  const [invoices, setInvoices] = useState<any[]>([])
+  const [invoices, setInvoices] = useState<InvoiceDisplay[]>([])
+  const [loading, setLoading] = useState<boolean>(true)
   
   useEffect(() => {
     const fetchInvoices = async () => {
+      setLoading(true)
       const { data, error } = await supabase
         .from("invoices")
-        .select("id, client_id, number, amount, issue_date, due_date, status")
+        .select(`
+          id, 
+          number, 
+          amount, 
+          issue_date, 
+          due_date, 
+          status,
+          clients (
+            id,
+            name,
+            phone,
+            email
+          )
+        `)
         .order("created_at", { ascending: false })
-      if (data) setInvoices(data)
+
+      if (data) {
+        // Transform the data to a flatter structure
+        const transformedData = data.map((invoice: any) => ({
+          id: invoice.id,
+          number: invoice.number,
+          amount: invoice.amount,
+          issue_date: invoice.issue_date,
+          due_date: invoice.due_date,
+          status: invoice.status,
+          client_name: invoice.clients ? invoice.clients.name : 'לא מוגדר',
+          client_phone: invoice.clients && invoice.clients.phone ? invoice.clients.phone : '—',
+          client_email: invoice.clients && invoice.clients.email ? invoice.clients.email : '—'
+        } as InvoiceDisplay))
+        setInvoices(transformedData)
+      }
+      setLoading(false)
     }
     fetchInvoices()
   }, [])
@@ -58,7 +102,7 @@ export default function InvoicesPage() {
         <div className="flex justify-between items-center">
           <h1 className="page-heading mb-0">חשבוניות</h1>
           <Button asChild>
-            <Link href="/invoices/add-multistep" className="flex flex-row-reverse items-center">
+            <Link href="/invoices/create" className="flex flex-row-reverse items-center">
               <Plus className="h-4 w-4 mr-2 ml-0" />
               חשבונית חדשה
             </Link>
@@ -121,74 +165,91 @@ export default function InvoicesPage() {
                       onCheckedChange={toggleAllInvoices}
                     />
                   </th>
-                  <th className="p-4 font-medium text-right">מספר</th>
                   <th className="p-4 font-medium text-right">לקוח</th>
+                  <th className="p-4 font-medium text-right">מספר חשבונית</th>
+                  <th className="p-4 font-medium text-right">טלפון</th>
+                  <th className="p-4 font-medium text-right">אימייל</th>
                   <th className="p-4 font-medium text-right">סכום</th>
-                  <th className="p-4 font-medium text-right">תאריך הוצאה</th>
                   <th className="p-4 font-medium text-right">תאריך לתשלום</th>
                   <th className="p-4 font-medium text-right">סטטוס</th>
                   <th className="p-4 font-medium text-right"></th>
                 </tr>
               </thead>
               <tbody>
-                {invoices.map((invoice) => (
-                  <tr 
-                    key={invoice.id} 
-                    className={`border-b hover:bg-muted/50 transition-colors text-right ${
-                      invoice.status === "overdue" ? "bg-rose-50" :
-                      invoice.status === "paid" ? "bg-green-50" : ""
-                    }`}
-                  >
-                    <td className="p-4 text-right">
-                      <Checkbox
-                        checked={selectedInvoices.includes(invoice.id)}
-                        onCheckedChange={() => toggleInvoice(invoice.id)}
-                      />
-                    </td>
-                    <td className="p-4 text-right">
-                      <Link 
-                        href={`/invoices/${invoice.id}`}
-                        className="font-medium hover:underline"
-                      >
-                        {invoice.number || invoice.id}
-                      </Link>
-                    </td>
-                    <td className="p-4 text-right">{invoice.client_id}</td>
-                    <td className="p-4 text-right">
-                      <Money amount={invoice.amount} />
-                    </td>
-                    <td className="p-4 text-right">
-                      {formatDate(invoice.issue_date)}
-                    </td>
-                    <td className="p-4 text-right">
-                      {formatDate(invoice.due_date)}
-                    </td>
-                    <td className="p-4 text-right">
-                      <span className={`px-2 py-1 rounded-full text-xs ${
-                        invoice.status === "paid"
-                          ? "bg-green-50 text-green-700"
-                          : invoice.status === "overdue"
-                            ? "bg-rose-50 text-rose-700"
-                            : "bg-amber-50 text-amber-700"
-                      }`}>
-                        {invoice.status === "paid" 
-                          ? "שולם" 
-                          : invoice.status === "overdue"
-                            ? "באיחור"
-                            : "פתוחה"}
-                      </span>
-                    </td>
-                    <td className="p-4 text-right">
-                      <Button variant="ghost" size="icon">
-                        <MoreVertical className="h-4 w-4" />
-                      </Button>
+                {loading ? (
+                  <tr>
+                    <td colSpan={9} className="text-center p-8">
+                      <div className="flex justify-center">
+                        <div className="animate-spin h-6 w-6 border-2 border-primary border-t-transparent rounded-full"></div>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                ) : invoices.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="text-center p-8 text-muted-foreground">
+                      לא נמצאו חשבוניות
+                    </td>
+                  </tr>
+                ) : (
+                  invoices.map((invoice) => (
+                    <tr 
+                      key={invoice.id} 
+                      className={`border-b hover:bg-muted/50 transition-colors text-right ${
+                        invoice.status === "overdue" ? "bg-rose-50" :
+                        invoice.status === "paid" ? "bg-green-50" : ""
+                      }`}
+                    >
+                      <td className="p-4 text-right">
+                        <Checkbox
+                          checked={selectedInvoices.includes(invoice.id)}
+                          onCheckedChange={() => toggleInvoice(invoice.id)}
+                        />
+                      </td>
+                      <td className="p-4 text-right font-medium">
+                        <Link 
+                          href={`/invoices/${invoice.id}`}
+                          className="hover:underline"
+                        >
+                          {invoice.client_name}
+                        </Link>
+                      </td>
+                      <td className="p-4 text-right">{invoice.number || invoice.id.substring(0, 8)}</td>
+                      <td className="p-4 text-right">{invoice.client_phone || '—'}</td>
+                      <td className="p-4 text-right text-xs">{invoice.client_email || '—'}</td>
+                      <td className="p-4 text-right">
+                        <Money amount={invoice.amount} />
+                      </td>
+                      <td className="p-4 text-right">
+                        {formatDate(invoice.due_date)}
+                      </td>
+                      <td className="p-4 text-right">
+                        <span className={`px-2 py-1 rounded-full text-xs ${
+                          invoice.status === "paid"
+                            ? "bg-green-50 text-green-700"
+                            : invoice.status === "overdue"
+                              ? "bg-rose-50 text-rose-700"
+                              : "bg-amber-50 text-amber-700"
+                        }`}>
+                          {invoice.status === "paid" 
+                            ? "שולם" 
+                            : invoice.status === "overdue"
+                              ? "באיחור"
+                              : "פתוחה"}
+                        </span>
+                      </td>
+                      <td className="p-4 text-right">
+                        <Button variant="ghost" size="icon">
+                          <MoreVertical className="h-4 w-4" />
+                        </Button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
         </Card>
       </div>
     </PageTransition>
-  )}
+  )
+}

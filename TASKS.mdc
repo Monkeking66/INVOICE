@@ -13,6 +13,15 @@ alwaysApply: false
 - [x] מעבר לגרסה 2.16.105 של pdfjs-dist (תמיכה ב-worker מה-CDN)
 - [x] התקנה מחדש של pdfjs-dist כדי לפתור שגיאת ENOENT
 - [x] בדיקת קבצים בתיקיית app/(app)/invoices/create - נמצא רק page.tsx אחד
+- [x] Create InvoiceCreationContext.tsx for state management
+- [x] Build the wizard UI structure with progress steps
+- [x] Implement StepOne for PDF upload
+- [x] Implement StepTwo for invoice details
+- [x] Implement StepThree for payment terms
+- [x] Implement StepFour for preview and submission
+- [x] Fix RLS policy violation in invoice creation
+- [x] Fix file upload permissions for storage buckets
+- [x] Update invoices page with improved client information display
 
 ## 🚧 משימות בתהליך
 - [ ] לוודא שהחילוץ עובד ב-Next.js ללא שגיאות בנייה/worker
@@ -47,3 +56,123 @@ alwaysApply: false
 - תכנית יישום לעבור תיקיה-תיקיה ולוודא שאין קבצים כפולים/מיותרים
 - למחוק/לאחד קבצים אם צריך
 - לעדכן את המשימות בהתאם
+
+# הוספת חשבונית מרובת שלבים (Multi-Step Invoice Add Flow)
+
+פיצ'ר חדש: תהליך הוספת חשבונית בשלבים, חוויית משתמש אולטימטיבית, מותאם מובייל, RTL, עברית מלאה, UX ברמה עולמית.
+
+## ✅ Completed Tasks
+- [x] אפיון UX מלא לתהליך הוספת חשבונית מרובת שלבים
+
+## 🚧 In Progress Tasks
+- [ ] יצירת שלד קומפוננטה MultiStepInvoiceForm לניהול שלבים וסטייט
+- [ ] שלב 1: קומפוננטת UploadStep (העלאת PDF/תמונה או דילוג)
+- [ ] שלב 2: קומפוננטת ReviewStep (בדיקת נתונים ואישור/עריכה)
+- [ ] שלב 3: קומפוננטת DetailsStep (הערות, תזכורות, אופן תשלום)
+- [ ] שלב 4: קומפוננטת PreviewStep (תצוגה מקדימה ואישור)
+- [ ] Progress Bar קטן בראש התהליך (אופציונלי)
+- [ ] אינטגרציה עם Supabase לשמירת חשבונית
+- [ ] בדיקות רספונסיביות במובייל
+- [ ] תרגום טקסטים והודעות שגיאה לעברית טבעית
+- [ ] אינטגרציה של טכנולוגיית חילוץ PDF/תמונה הקיימת ב-UploadStep
+
+## 🔮 Future Tasks
+- [ ] אפשרות לשתף/להוריד חשבונית לאחר אישור
+- [ ] אנימציות מעבר בין שלבים (חווייתי)
+- [ ] שיפור UX למשתמשים חוזרים (הצעות אוטומטיות, השלמה מהירה)
+
+## 📄 Relevant Files
+- `/app/(app)/invoices/add-multistep.tsx` — קומפוננטת תהליך מרובה שלבים (MultiStepInvoiceForm)
+- `/components/invoice/UploadStep.tsx` — שלב העלאת קובץ
+- `/components/invoice/ReviewStep.tsx` — שלב בדיקת נתונים
+- `/components/invoice/DetailsStep.tsx` — שלב פרטים נוספים
+- `/components/invoice/PreviewStep.tsx` — שלב תצוגה מקדימה
+- `/lib/invoice/parseInvoiceFile.ts` — עיבוד קובץ PDF/תמונה
+- `/lib/invoice/stepsContext.tsx` — ניהול סטייט בין שלבים
+
+## 🧠 Implementation Plan
+- **ארכיטקטורה:** קומפוננטת-על MultiStepInvoiceForm מנהלת שלבים, סטייט, ומעבירה נתונים בין קומפוננטות-משנה.
+- **Data Flow:** כל שלב מקבל ומעדכן את הסטייט המרכזי (context/props). העלאת קובץ -> עיבוד -> הצגת נתונים -> השלמה -> תצוגה -> שליחה.
+- **טכני:** שימוש ב-React/Next, Tailwind, רכיבי UI קיימים, RTL מלא, טקסטים בעברית, Mobile First.
+- **סביבה:** בדיקות במובייל, שמירה ל-Supabase, טיפול בשגיאות, UX חיובי.
+- **השראה:** UX של אפל — פשטות, הדרגתיות, פידבק מיידי, שליטה ליוזר.
+
+### Storage Bucket Fix
+
+Fixed the storage bucket permission issues:
+1. Added better error handling for PDF uploads
+2. Created proper SQL migration for storage bucket policies
+3. Implemented fallback method to continue invoice creation even if file upload fails
+4. Added detailed logging for debugging future issues
+5. Improved filename uniqueness to avoid conflicts
+
+### Database Schema Compatibility Fix
+
+Fixed issues with database schema compatibility:
+1. Removed non-existent `contact_email` and `contact_phone` fields that were causing errors
+2. Ensured proper use of both `description` and `notes` fields for storing invoice notes
+3. Added more robust field validation to prevent future schema errors
+4. Made the code more resilient to schema changes by handling errors gracefully
+
+---
+
+## 🛠️ Task List Maintenance Guidelines
+1. עדכן את הרשימה אחרי כל שלב משמעותי
+2. סמן משימות שהושלמו ב-[x]
+3. הוסף משימות חדשות אם מתגלות
+4. שמור על רשימת קבצים רלוונטיים מעודכנת
+5. תעד החלטות טכניות/UX חשובות
+6. לפני כל שלב, בדוק מה השלב הבא
+7. עדכן מיד אחרי כל משימה
+
+# Invoice Creation Wizard Implementation
+
+Implementation of a multi-step invoice creation wizard with PDF upload and automatic data extraction.
+
+## ✅ Completed Tasks
+- [x] Create InvoiceCreationContext.tsx for state management
+- [x] Build the wizard UI structure with progress steps
+- [x] Implement StepOne for PDF upload
+- [x] Implement StepTwo for invoice details
+- [x] Implement StepThree for payment terms
+- [x] Implement StepFour for preview and submission
+- [x] Fix RLS policy violation in invoice creation
+
+## 🚧 In Progress Tasks
+- [ ] Add form validation across all steps
+- [ ] Improve PDF data extraction accuracy
+- [ ] Add support for line items in invoices
+
+## 🔮 Future Tasks
+- [ ] Add duplicate invoice capability
+- [ ] Implement templates for recurring invoices
+- [ ] Add ability to send invoice directly via email
+- [ ] Create printable PDF generation
+
+## 📄 Relevant Files
+- `/components/invoices/InvoiceCreationContext.tsx` — context for state management ✅
+- `/components/invoices/InvoiceCreationWizard.tsx` — main wizard component ✅
+- `/components/invoices/StepOne.tsx` — PDF upload step ✅
+- `/components/invoices/StepTwo.tsx` — Invoice details step ✅
+- `/components/invoices/StepThree.tsx` — Payment terms step ✅
+- `/components/invoices/StepFour.tsx` — Preview and submission step ✅
+- `/app/(app)/invoices/create/page.tsx` — Page container for the wizard ✅
+- `/pages/api/pdf-extract.ts` — API for PDF data extraction ✅
+
+## 🧠 Implementation Plan
+
+The invoice creation wizard follows these steps:
+
+1. **PDF Upload (optional)**: Users can upload an invoice PDF to extract data automatically
+2. **Invoice Details**: Input client info, invoice number, amount, and dates  
+3. **Payment Terms**: Set payment method and reminder schedule
+4. **Preview & Submit**: Review all data and submit to database
+
+### RLS Policy Fix
+
+Fixed the Row-Level Security policy violation by:
+1. Ensuring client_id is always provided (never null)
+2. Adding validation for required fields like issue_date and due_date
+3. Improving date formatting to match database expectations
+4. Enhancing error handling to better explain RLS violations
+5. Adding proper type conversion for numeric fields
