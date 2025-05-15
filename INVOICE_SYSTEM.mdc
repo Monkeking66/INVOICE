@@ -1,0 +1,101 @@
+---
+description: 
+globs: 
+alwaysApply: false
+---
+# Invoice Management System Implementation
+
+Hebrew-language (RTL) invoice management system with Supabase Postgres backend for creating, viewing, and managing business invoices.
+
+## ✅ Completed Tasks
+- [x] Fix RLS policy violation when saving invoices
+- [x] Ensure client_id is never null during invoice creation
+- [x] Add validation for required fields (issue_date, due_date)
+- [x] Implement proper date formatting for database compatibility
+- [x] Add error handling for RLS violations
+- [x] Fix storage bucket permission issue for PDF uploads
+- [x] Create SQL migration for storage bucket policies
+- [x] Add fallback method for invoice creation if file upload fails
+- [x] Fix database schema compatibility with non-existent fields
+- [x] Improve invoices listing page layout
+- [x] Reorganize table columns (client name, invoice number, phone, email, amount, dates, status)
+- [x] Fix styling issues with email display
+- [x] Add loading and empty states for better UX
+- [x] Enhance table design with better spacing and background colors
+- [x] Add inline editing for client contact information (phone, email)
+- [x] Implement dedicated PDF viewer dialog with download and share functionality
+- [x] Create stylish "עריכה" buttons with rounded gray background
+- [x] Add "צפייה בחשבונית" column with "לחץ כאן" buttons
+- [x] Remove unnecessary route-based invoice details page
+- [x] Simplify UI by using inline editing instead of modal dialog
+- [x] Delete unused InvoiceDetailsDialog.tsx file
+- [x] Center all table columns and their contents
+- [x] Move "צפייה בחשבונית" column after "אימייל" column
+- [x] Move edit icon to the left side of the text in buttons
+- [x] Make input fields responsive to content size
+- [x] Add click-outside detection with confirmation dialog
+- [x] Decrease spacing between UI elements
+
+## 🚧 In Progress Tasks
+- [ ] Implement search functionality for invoices
+- [ ] Add filtering by status
+- [ ] Add comprehensive input validation
+- [ ] Enhance client selection experience
+- [ ] Add invoice pagination for better performance
+
+## 🔮 Future Tasks
+- [ ] Implement invoice templates
+- [ ] Add recurring invoice functionality
+- [ ] Create dashboard with invoice statistics
+- [ ] Implement batch operations (delete, status update)
+- [ ] Add export functionality (CSV, Excel)
+- [ ] Implement invoice payment tracking
+- [ ] Add email notifications for invoice status changes
+- [ ] Add mobile responsive design improvements
+- [ ] Implement dark mode support
+
+## 📄 Relevant Files
+- `/components/invoices/InvoiceForm.jsx` — Invoice creation form ✅
+- `/components/invoices/InvoiceList.jsx` — Invoices listing table ✅
+- `/app/(app)/invoices/page.tsx` — Invoices listing page with inline editing and PDF viewer ✅
+- `/services/supabase.js` — Supabase client configuration ✅
+- `/services/invoices.js` — Invoice data operations ✅
+- `/migrations/invoice_rls_policy.sql` — Database RLS policy ✅
+- `/migrations/storage_bucket_policy.sql` — Storage permissions ✅
+
+## 🧠 Implementation Plan
+
+### Architecture Decisions
+- Using Supabase Postgres for data storage with proper RLS policies
+- Implementing storage buckets for PDF file attachments
+- Creating React components with RTL support for Hebrew language
+- Using responsive design for mobile and desktop compatibility
+- Implementing proper date formatting (DD/MM/YYYY) and ILS (₪) currency
+- Providing inline editing capabilities for faster user workflow
+- Using dedicated dialog for PDF viewing instead of separate routes
+
+### Data Flow
+1. User views invoices in the main listing page
+2. User can directly edit client contact information with inline edit buttons
+3. User can view invoice PDFs in a dedicated dialog with download/share options
+4. After editing, changes are immediately reflected in the UI and database
+5. Users can download or share invoice PDFs directly from the viewer
+6. Changes made to contact information update the client record in the database
+
+### Technical Components
+- Form components with validation
+- Table components with sorting/filtering
+- Modal dialogs for PDF viewing
+- PDF viewer and download functionality
+- Error handling and loading states
+- Click-outside detection with confirmation dialogs
+- RTL text direction support
+- Web Share API integration with clipboard fallback
+- Responsive input fields that adjust to content size
+
+
+
+
+
+
+
