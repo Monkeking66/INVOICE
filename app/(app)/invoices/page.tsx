@@ -1,13 +1,13 @@
 "use client"
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { PageTransition } from "@/components/ui/page-transition"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Search, Plus, Filter, Download, Share2, Edit, Eye } from "lucide-react"
+import { Search, Plus, Filter, Download, Share2, Edit, Eye, Trash2 } from "lucide-react"
 import Link from "next/link"
 import { Money } from "@/components/ui/money"
 import { supabase } from "@/lib/supabaseClient"
@@ -82,6 +82,7 @@ const TextWithOverflow = ({ children, dir = "rtl" }: { children: React.ReactNode
 export default function InvoicesPage() {
   const [selectedInvoices, setSelectedInvoices] = useState<string[]>([])
   const [invoices, setInvoices] = useState<InvoiceDisplay[]>([])
+  const [filteredInvoices, setFilteredInvoices] = useState<InvoiceDisplay[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const isInitialMount = useRef(true)
   
@@ -102,9 +103,20 @@ export default function InvoicesPage() {
     clientId: string | null
   } | null>(null)
   
+  // State for search and filtering
+  const [searchInputValue, setSearchInputValue] = useState("")
+  const [statusFilter, setStatusFilter] = useState("all")
+  
+  // State for delete confirmation
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [itemsToDelete, setItemsToDelete] = useState<string[]>([])
+  
   // Refs for detecting outside clicks
   const phoneInputRef = useRef<HTMLDivElement>(null)
   const emailInputRef = useRef<HTMLDivElement>(null)
+  
+  // Add debounce for search
+  const [searchQuery, setSearchQuery] = useState("")
   
   // Memoize the fetchInvoices function to prevent it from changing on every render
   const fetchInvoices = useCallback(async () => {
@@ -151,6 +163,7 @@ export default function InvoicesPage() {
           client_id: invoice.clients ? invoice.clients.id : null
         } as InvoiceDisplay))
         setInvoices(transformedData)
+        setFilteredInvoices(transformedData)
       }
       isInitialMount.current = false
     } catch (error) {
@@ -165,6 +178,45 @@ export default function InvoicesPage() {
       setLoading(false)
     }
   }, [])
+  
+  // Debounce search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearchQuery(searchInputValue)
+    }, 300)
+    
+    return () => clearTimeout(timer)
+  }, [searchInputValue])
+  
+  // Use memo for filtering
+  const filteredInvoicesMemo = useMemo(() => {
+    if (!invoices.length) return []
+    
+    let results = [...invoices]
+    
+    // Apply search
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase()
+      results = results.filter(inv => 
+        (inv.client_name && inv.client_name.toLowerCase().includes(query)) ||
+        (inv.number && inv.number.toLowerCase().includes(query)) ||
+        (inv.client_phone && inv.client_phone.toLowerCase().includes(query)) ||
+        (inv.client_email && inv.client_email.toLowerCase().includes(query))
+      )
+    }
+    
+    // Apply status filter
+    if (statusFilter && statusFilter !== 'all') {
+      results = results.filter(inv => inv.status === statusFilter)
+    }
+    
+    return results
+  }, [invoices, searchQuery, statusFilter])
+  
+  // Update filtered invoices when memo changes
+  useEffect(() => {
+    setFilteredInvoices(filteredInvoicesMemo)
+  }, [filteredInvoicesMemo])
   
   // Use a separate function for manual refreshes
   const refreshInvoices = async () => {
@@ -209,6 +261,7 @@ export default function InvoicesPage() {
           client_id: invoice.clients ? invoice.clients.id : null
         } as InvoiceDisplay))
         setInvoices(transformedData)
+        setFilteredInvoices(transformedData)
       }
     } catch (error) {
       toast({
@@ -222,10 +275,13 @@ export default function InvoicesPage() {
     }
   }
   
+  // Initial data loading
   useEffect(() => {
     fetchInvoices()
-    
-    // Add click outside handler
+  }, [fetchInvoices])
+  
+  // Add click outside handler
+  useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (editingPhone && phoneInputRef.current && !phoneInputRef.current.contains(event.target as Node)) {
         if (hasUnsavedChanges) {
@@ -252,11 +308,12 @@ export default function InvoicesPage() {
       }
     }
     
+    // Use mousedown instead of click to prevent conflicts with input focus
     document.addEventListener('mousedown', handleClickOutside)
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
     }
-  }, [editingPhone, editingEmail, hasUnsavedChanges, invoices, fetchInvoices])
+  }, [editingPhone, editingEmail, hasUnsavedChanges, invoices])
   
   const toggleInvoice = (invoiceId: string) => {
     setSelectedInvoices(prev => 
@@ -444,37 +501,26 @@ export default function InvoicesPage() {
       setIsSubmitting(true)
       console.log('Updating phone for client:', clientId, 'to:', editingPhone.value)
       
-      // First try direct update
-      const { error: directUpdateError } = await supabase
-        .from("clients")
-        .update({ phone: editingPhone.value || null })
-        .eq("id", clientId)
+      // Get current user
+      const { data: authData } = await supabase.auth.getUser()
+      if (!authData?.user?.id) {
+        throw new Error("User not authenticated")
+      }
       
-      if (directUpdateError) {
-        console.error('Error directly updating phone:', directUpdateError)
-        
-        // Use the RPC procedure as fallback
-        const { data, error } = await supabase.rpc(
-          'update_client_contact_info',
-          { 
-            client_id_param: clientId,
-            phone_param: editingPhone.value || null
-          }
-        )
-        
-        if (error) {
-          console.error('Error calling update procedure:', error)
-          throw error
-        }
-        
-        if (!data.success) {
-          console.error('Update failed:', data.error)
-          throw new Error(data.error || 'שגיאה בעדכון מספר הטלפון')
-        }
-        
-        console.log('Update successful via RPC:', data)
-      } else {
-        console.log('Direct update successful')
+      // Use direct update for simplicity and to avoid function overloading
+      const { data: updateData, error: updateError } = await supabase
+        .from("clients")
+        .update({ 
+          phone: editingPhone.value || null,
+          updated_at: new Date().toISOString() 
+        })
+        .eq("id", clientId)
+        .eq("user_id", authData.user.id)
+        .select("id");
+      
+      if (updateError) {
+        console.error('Error updating phone:', updateError)
+        throw updateError
       }
       
       toast({
@@ -513,37 +559,26 @@ export default function InvoicesPage() {
       setIsSubmitting(true)
       console.log('Updating email for client:', clientId, 'to:', editingEmail.value)
       
-      // First try direct update
-      const { error: directUpdateError } = await supabase
-        .from("clients")
-        .update({ email: editingEmail.value || null })
-        .eq("id", clientId)
+      // Get current user
+      const { data: authData } = await supabase.auth.getUser()
+      if (!authData?.user?.id) {
+        throw new Error("User not authenticated")
+      }
       
-      if (directUpdateError) {
-        console.error('Error directly updating email:', directUpdateError)
-        
-        // Use the RPC procedure as fallback
-        const { data, error } = await supabase.rpc(
-          'update_client_contact_info',
-          { 
-            client_id_param: clientId,
-            email_param: editingEmail.value || null
-          }
-        )
-        
-        if (error) {
-          console.error('Error calling update procedure:', error)
-          throw error
-        }
-        
-        if (!data.success) {
-          console.error('Update failed:', data.error)
-          throw new Error(data.error || 'שגיאה בעדכון כתובת האימייל')
-        }
-        
-        console.log('Update successful via RPC:', data)
-      } else {
-        console.log('Direct update successful')
+      // Use direct update for simplicity and to avoid function overloading
+      const { data: updateData, error: updateError } = await supabase
+        .from("clients")
+        .update({ 
+          email: editingEmail.value || null,
+          updated_at: new Date().toISOString() 
+        })
+        .eq("id", clientId)
+        .eq("user_id", authData.user.id)
+        .select("id");
+      
+      if (updateError) {
+        console.error('Error updating email:', updateError)
+        throw updateError
       }
       
       toast({
@@ -596,6 +631,81 @@ export default function InvoicesPage() {
     setShowConfirmDialog(false)
   }
   
+  // Delete invoice(s) function
+  const deleteInvoices = async () => {
+    if (!itemsToDelete.length) return
+    
+    setIsSubmitting(true)
+    try {
+      // Use auth to ensure we have current user
+      const { data: authData } = await supabase.auth.getUser()
+      if (!authData?.user?.id) {
+        throw new Error("User not authenticated")
+      }
+
+      // Delete each invoice one by one to handle errors better
+      let successCount = 0
+      let errorCount = 0
+      
+      for (const invoiceId of itemsToDelete) {
+        const { error } = await supabase
+          .from("invoices")
+          .delete()
+          .eq("id", invoiceId)
+          .eq("user_id", authData.user.id) // Make sure user owns this invoice
+        
+        if (error) {
+          console.error(`Error deleting invoice ${invoiceId}:`, error)
+          errorCount++
+        } else {
+          successCount++
+        }
+      }
+      
+      // Success message based on results
+      if (successCount > 0) {
+        toast({
+          title: "נמחק בהצלחה",
+          description: successCount === 1 
+            ? "החשבונית נמחקה בהצלחה"
+            : `${successCount} חשבוניות נמחקו בהצלחה`,
+          variant: "default"
+        })
+      }
+      
+      if (errorCount > 0) {
+        toast({
+          title: "שגיאה במחיקה",
+          description: `לא ניתן היה למחוק ${errorCount} חשבוניות`,
+          variant: "destructive"
+        })
+      }
+      
+      // Clear selection
+      setSelectedInvoices([])
+      
+      // Refresh the list
+      await refreshInvoices()
+    } catch (error) {
+      console.error("Error deleting invoices:", error)
+      toast({
+        title: "שגיאה במחיקה",
+        description: "אירעה שגיאה במחיקת החשבוניות",
+        variant: "destructive"
+      })
+    } finally {
+      setIsSubmitting(false)
+      setShowDeleteConfirm(false)
+      setItemsToDelete([])
+    }
+  }
+  
+  // Show delete confirmation dialog
+  const confirmDelete = (ids: string[]) => {
+    setItemsToDelete(ids)
+    setShowDeleteConfirm(true)
+  }
+  
   return (
     <PageTransition>
       <div className="space-y-6" dir="rtl">
@@ -618,25 +728,38 @@ export default function InvoicesPage() {
                   placeholder="חיפוש חשבוניות..." 
                   className="pr-10 text-right w-full"
                   dir="rtl"
+                  value={searchInputValue}
+                  onChange={(e) => setSearchInputValue(e.target.value)}
                 />
               </div>
               <div className="flex flex-wrap gap-2 w-full sm:w-auto">
                 <div className="flex-1 sm:flex-none min-w-[120px]">
-                  <Select dir="rtl">
+                  <Select 
+                    value={statusFilter}
+                    onValueChange={setStatusFilter} 
+                    dir="rtl"
+                  >
                     <SelectTrigger className="w-full text-right">
                       <SelectValue placeholder="סטטוס" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">הכל</SelectItem>
-                      <SelectItem value="pending">ממתין</SelectItem>
+                      <SelectItem value="open">פתוחה</SelectItem>
                       <SelectItem value="paid">שולם</SelectItem>
                       <SelectItem value="overdue">באיחור</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                <Button variant="outline" className="flex flex-row-reverse items-center flex-shrink-0 flex-1 sm:flex-none">
+                <Button 
+                  variant="outline" 
+                  className="flex flex-row-reverse items-center flex-shrink-0 flex-1 sm:flex-none"
+                  onClick={() => {
+                    setSearchInputValue("")
+                    setStatusFilter("all")
+                  }}
+                >
                   <Filter className="h-4 w-4 mr-2 ml-0" />
-                  סינון
+                  נקה סינון
                 </Button>
               </div>
             </div>
@@ -647,13 +770,13 @@ export default function InvoicesPage() {
                   {selectedInvoices.length} חשבוניות נבחרו
                 </span>
                 <div className="flex flex-wrap gap-2 mt-1 sm:mt-0">
-                  <Button variant="outline" size="sm">
-                    שלח תזכורת
-                  </Button>
-                  <Button variant="outline" size="sm">
-                    הורד PDF
-                  </Button>
-                  <Button variant="outline" size="sm" className="text-destructive">
+                  <Button 
+                    variant="outline" 
+                    size="sm" 
+                    className="text-destructive"
+                    onClick={() => confirmDelete(selectedInvoices)}
+                  >
+                    <Trash2 className="h-4 w-4 ml-2" />
                     מחק
                   </Button>
                 </div>
@@ -669,7 +792,7 @@ export default function InvoicesPage() {
                   <tr className="bg-muted/50">
                     <th className="p-2 text-right w-[4%]">
                       <Checkbox 
-                        checked={selectedInvoices.length === invoices.length && invoices.length > 0}
+                        checked={selectedInvoices.length === filteredInvoices.length && filteredInvoices.length > 0}
                         onCheckedChange={toggleAllInvoices}
                       />
                     </th>
@@ -680,27 +803,27 @@ export default function InvoicesPage() {
                     <th className="p-2 text-center w-[10%] text-sm font-medium">קובץ PDF</th>
                     <th className="p-2 text-center w-[10%] text-sm font-medium">סכום</th>
                     <th className="p-2 text-center w-[12%] text-sm font-medium">תאריך הנפקה</th>
-                    <th className="p-2 text-center w-[12%] text-sm font-medium">תאריך לתשלום</th>
                     <th className="p-2 text-center w-[7%] text-sm font-medium">סטטוס</th>
+                    <th className="p-2 text-center w-[5%] text-sm font-medium">פעולות</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan={9} className="text-center py-6">
+                      <td colSpan={10} className="text-center py-6">
                         <div className="flex justify-center">
                           <div className="animate-spin h-6 w-6 border-2 border-primary border-t-transparent rounded-full"></div>
                         </div>
                       </td>
                     </tr>
-                  ) : invoices.length === 0 ? (
+                  ) : filteredInvoices.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="text-center py-6 text-muted-foreground">
+                      <td colSpan={10} className="text-center py-6 text-muted-foreground">
                         לא נמצאו חשבוניות
                       </td>
                     </tr>
                   ) : (
-                    invoices.map((invoice) => (
+                    filteredInvoices.map((invoice) => (
                       <tr 
                         key={invoice.id} 
                         className={`border-b hover:bg-muted/30 transition-all duration-150 hover:min-h-[90px] min-h-[65px] ${
@@ -817,9 +940,6 @@ export default function InvoicesPage() {
                         <td className="p-2 text-center break-words whitespace-normal">
                           {formatDate(invoice.issue_date)}
                         </td>
-                        <td className="p-2 text-center break-words whitespace-normal">
-                          {formatDate(invoice.due_date)}
-                        </td>
                         <td className="p-2 text-center">
                           <span className={`inline-block px-2 py-1 rounded-full text-xs whitespace-normal ${
                             invoice.status === "paid"
@@ -835,6 +955,16 @@ export default function InvoicesPage() {
                                 : "פתוחה"}
                           </span>
                         </td>
+                        <td className="p-2 text-center">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-destructive"
+                            onClick={() => confirmDelete([invoice.id])}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </td>
                       </tr>
                     ))
                   )}
@@ -848,18 +978,18 @@ export default function InvoicesPage() {
                 <div className="flex justify-center py-6">
                   <div className="animate-spin h-6 w-6 border-2 border-primary border-t-transparent rounded-full"></div>
                 </div>
-              ) : invoices.length === 0 ? (
+              ) : filteredInvoices.length === 0 ? (
                 <div className="text-center py-6 text-muted-foreground">
                   לא נמצאו חשבוניות
                 </div>
               ) : (
-                <div className="space-y-4 p-3">
-                  {invoices.map((invoice) => (
+                <div className="grid grid-cols-1 gap-3 p-3">
+                  {filteredInvoices.map((invoice) => (
                     <div 
                       key={invoice.id}
-                      className={`border rounded-lg p-3 text-right shadow-sm transition-all duration-150 hover:shadow-md active:scale-[0.99] ${
+                      className={`border rounded-lg p-3 text-right ${
                         invoice.status === "overdue" ? "bg-rose-50 border-rose-200" :
-                        invoice.status === "paid" ? "bg-green-50 border-green-200" : "bg-white"
+                        invoice.status === "paid" ? "bg-green-50 border-green-200" : "bg-background"
                       }`}
                     >
                       <div className="flex flex-wrap justify-between items-start mb-3 gap-2">
@@ -1011,6 +1141,24 @@ export default function InvoicesPage() {
                         <Eye className="h-3 w-3 ml-2" />
                         צפייה בחשבונית
                       </Button>
+                      
+                      <div className="flex justify-between mt-3 border-t pt-3">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-destructive"
+                          onClick={() => confirmDelete([invoice.id])}
+                        >
+                          <Trash2 className="h-4 w-4 ml-2" />
+                          מחק
+                        </Button>
+                        
+                        <Checkbox
+                          checked={selectedInvoices.includes(invoice.id)}
+                          onCheckedChange={() => toggleInvoice(invoice.id)}
+                          className="ml-2"
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1073,6 +1221,30 @@ export default function InvoicesPage() {
             <AlertDialogFooter className="flex-col sm:flex-row gap-2 sm:gap-0">
               <AlertDialogCancel onClick={handleCancelSave} className="mt-0">ביטול</AlertDialogCancel>
               <AlertDialogAction onClick={handleConfirmSave}>שמור</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        
+        {/* Delete Confirmation Dialog */}
+        <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
+          <AlertDialogContent dir="rtl">
+            <AlertDialogHeader>
+              <AlertDialogTitle>האם אתה בטוח?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {itemsToDelete.length === 1 
+                  ? "פעולה זו תמחק לצמיתות את החשבונית הנבחרת ולא ניתן יהיה לשחזר אותה."
+                  : `פעולה זו תמחק לצמיתות ${itemsToDelete.length} חשבוניות שנבחרו ולא ניתן יהיה לשחזר אותן.`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="flex-row-reverse sm:justify-end gap-2">
+              <AlertDialogCancel>ביטול</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={deleteInvoices}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? "מוחק..." : "כן, למחוק"}
+              </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

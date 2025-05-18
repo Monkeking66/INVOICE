@@ -690,7 +690,7 @@ export default function DashboardPage() {
                 icon={<FileText className="h-8 w-8 text-muted-foreground" />}
                 action={
                   <Button asChild>
-                    <Link href="/invoices/create">
+                    <Link href="/invoices/add-multistep">
                       <Plus className="h-4 w-4 ml-2" />
                       חשבונית חדשה
                     </Link>

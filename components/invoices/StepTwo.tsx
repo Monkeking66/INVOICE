@@ -50,6 +50,13 @@ export function StepTwo() {
     })
   }, [])
   
+  // Add useEffect to watch for changes to recipientId
+  useEffect(() => {
+    if (state.recipientId) {
+      findClientByBusinessId(state.recipientId);
+    }
+  }, [state.recipientId]);
+  
   // Validation function
   const validateField = (field: string, value: any): string => {
     switch (field) {

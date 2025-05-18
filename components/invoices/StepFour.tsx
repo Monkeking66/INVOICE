@@ -106,99 +106,50 @@ export function StepFour() {
       let usedClientId = state.clientId
       if (!usedClientId && state.recipient.trim()) {
         try {
-          // First, check if this business ID exists (if provided)
-          let existingClients = null;
+          // Use the stored procedure to find or create a client
+          // This will ensure we don't create duplicate clients with the same business_id
+          console.log("Finding or creating client with business ID:", state.recipientId);
           
-          if (state.recipientId && state.recipientId.trim()) {
-            console.log("Looking for client with business ID:", state.recipientId);
-            const { data: clientsByBusinessId, error: businessIdError } = await supabase
-              .from("clients")
-              .select("id, name, email, phone, business_id")
-              .eq("user_id", userId)
-              .eq("business_id", state.recipientId.trim())
-              .limit(1);
-              
-            if (businessIdError) {
-              console.error("Error searching for client by business ID:", businessIdError);
-            } else if (clientsByBusinessId && clientsByBusinessId.length > 0) {
-              existingClients = clientsByBusinessId;
-              console.log("Found client by business ID:", existingClients);
+          const { data: clientResult, error: clientError } = await supabase.rpc(
+            'find_or_create_client',
+            { 
+              business_id_param: state.recipientId || null,
+              name_param: state.recipient.trim(),
+              email_param: state.email || null,
+              phone_param: state.phone || null
             }
+          );
+          
+          if (clientError) {
+            console.error("Error calling find_or_create_client:", clientError);
+            throw new Error(`שגיאה בחיפוש/יצירת לקוח: ${clientError.message}`);
           }
           
-          // If no client found by business ID, check by name
-          if (!existingClients) {
-            const { data: clientsByName, error: searchError } = await supabase
-              .from("clients")
-              .select("id, name, email, phone, business_id")
-              .eq("user_id", userId)
-              .ilike("name", state.recipient.trim())
-              .limit(1);
+          if (clientResult && clientResult.success) {
+            usedClientId = clientResult.client_id;
+            console.log(
+              clientResult.is_new 
+                ? "Created new client with ID:" 
+                : "Using existing client with ID:", 
+              usedClientId
+            );
             
-            if (searchError) {
-              console.error("Error searching for existing clients by name:", searchError);
-            } else if (clientsByName && clientsByName.length > 0) {
-              existingClients = clientsByName;
-              console.log("Found client by name:", existingClients);
-            }
-          }
-          
-          if (existingClients && existingClients.length > 0) {
-            // Use the existing client instead of creating a new one
-            console.log("Using existing client:", existingClients[0]);
-            usedClientId = existingClients[0].id;
-            
-            // Always update contact info to ensure it's current
-            try {
-              // Try with the dedicated function first
-              const { data: rpcResult, error: rpcError } = await supabase.rpc(
-                'ensure_client_contact_info',
-                { 
-                  client_id_param: existingClients[0].id,
-                  phone_param: state.phone || null,
-                  email_param: state.email || null,
-                  business_id_param: state.recipientId || null
-                }
-              )
-              
-              if (rpcError) {
-                console.error("Error calling ensure_client_contact_info:", rpcError)
-                
-                // Fall back to direct update
-                const { error: updateError } = await supabase
-                  .from("clients")
-                  .update({ 
-                    phone: state.phone || existingClients[0].phone,
-                    email: state.email || existingClients[0].email,
-                    business_id: state.recipientId || null
-                  })
-                  .eq("id", existingClients[0].id)
-                
-                if (updateError) {
-                  console.error("Error updating client contact info:", updateError)
-                }
-              } else if (rpcResult && rpcResult.success) {
-                console.log("Client updated successfully:", rpcResult.data)
-              }
-            } catch (updateEx) {
-              console.error("Exception updating client:", updateEx)
+            // Show appropriate toast message
+            if (clientResult.is_new) {
+              toast({
+                title: "לקוח חדש נוצר",
+                description: `נוצר לקוח חדש בשם "${state.recipient}"`,
+                variant: "default"
+              });
+            } else {
+              toast({
+                title: "לקוח קיים",
+                description: `נמצא לקוח קיים בשם "${state.recipient}"`,
+                variant: "default"
+              });
             }
           } else {
-            // No existing client found, create a new one
-            const { data: newClient, error: insertError } = await supabase
-              .from("clients")
-              .insert([{ 
-                name: state.recipient.trim(), 
-                user_id: userId,
-                email: state.email || null,
-                phone: state.phone || null,
-                business_id: state.recipientId || null
-              }])
-              .select()
-              .single()
-            
-            if (insertError) throw insertError
-            usedClientId = newClient.id
+            throw new Error("לא ניתן למצוא או ליצור לקוח");
           }
         } catch (err: any) {
           dispatch({ 
