@@ -45,6 +45,40 @@ interface InvoiceDisplay {
   client_id: string | null;
 }
 
+// Custom component for text that may overflow
+const TextWithOverflow = ({ children, dir = "rtl" }: { children: React.ReactNode; dir?: "ltr" | "rtl" }) => {
+  const [hasOverflow, setHasOverflow] = useState(false);
+  const textRef = useRef<HTMLDivElement>(null);
+  
+  useEffect(() => {
+    const checkOverflow = () => {
+      const element = textRef.current;
+      if (element) {
+        setHasOverflow(element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth);
+      }
+    };
+    
+    checkOverflow();
+    window.addEventListener('resize', checkOverflow);
+    return () => window.removeEventListener('resize', checkOverflow);
+  }, [children]);
+  
+  return (
+    <div className="relative group h-full">
+      <div 
+        ref={textRef} 
+        className="w-full overflow-hidden break-all whitespace-normal text-center text-sm max-h-[60px] py-1"
+        style={{ wordBreak: 'break-word', hyphens: 'auto', direction: dir }}
+      >
+        {children}
+      </div>
+      {hasOverflow && (
+        <div className="absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-white dark:from-background to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"></div>
+      )}
+    </div>
+  );
+};
+
 export default function InvoicesPage() {
   const [selectedInvoices, setSelectedInvoices] = useState<string[]>([])
   const [invoices, setInvoices] = useState<InvoiceDisplay[]>([])
@@ -61,6 +95,7 @@ export default function InvoicesPage() {
   const [editingEmail, setEditingEmail] = useState<{id: string, value: string} | null>(null)
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
   const [showConfirmDialog, setShowConfirmDialog] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [pendingSaveAction, setPendingSaveAction] = useState<{
     type: 'phone' | 'email',
     invoiceId: string,
@@ -260,33 +295,68 @@ export default function InvoicesPage() {
     }
     
     try {
+      console.log('Opening PDF with original path:', pdfUrl)
+      
       // Check if pdfUrl is already a full URL or just a path
       if (pdfUrl.startsWith('http')) {
         // Already a full URL
         setCurrentPdfUrl(pdfUrl)
+        console.log('Using provided URL:', pdfUrl)
       } else {
-        // It's a path, get the public URL
-        // Remove any 'pdfs/' prefix if present to match storage structure
-        const storagePath = pdfUrl.replace(/^pdfs\//, '')
+        // It's a path - handle different path formats
+        const storagePath = pdfUrl
         
-        const { data } = await supabase.storage
-          .from('invoices')
-          .getPublicUrl(storagePath)
+        console.log('Using storage path:', storagePath)
+        
+        // Get the current user for checking ownership
+        const { data: userData } = await supabase.auth.getUser()
+        const userId = userData?.user?.id
+        
+        if (!userId) {
+          throw new Error('משתמש לא מחובר')
+        }
+        
+        // Check if path contains user ID
+        const pathSegments = storagePath.split('/')
+        const isNewPathFormat = pathSegments.length >= 3 && pathSegments[0] === 'pdfs' 
+        
+        if (isNewPathFormat) {
+          // New format with user ID (pdfs/user-id/filename.pdf)
+          const pathUserId = pathSegments[1]
           
+          // Verify that current user owns this file
+          if (pathUserId !== userId) {
+            console.error('User does not own this file:', pathUserId, userId)
+            throw new Error('אין לך הרשאה לצפות בקובץ זה')
+          }
+        }
+        
+        // Try to get the file from storage
+        const { data, error } = await supabase.storage
+          .from('invoices')
+          .getPublicUrl(storagePath) as { data: { publicUrl: string }; error: any }
+        
+        if (error) {
+          console.error('Error getting public URL:', error)
+          throw new Error(`שגיאה בקבלת קישור לקובץ: ${error.message}`)
+        }
+        
         if (!data?.publicUrl) {
-          throw new Error('Could not generate public URL')
+          console.error('No public URL returned')
+          throw new Error('לא ניתן היה ליצור קישור לקובץ')
         }
           
+        console.log('Retrieved public URL:', data.publicUrl)
         setCurrentPdfUrl(data.publicUrl)
       }
       
       setCurrentInvoiceNumber(invoiceNumber || `חשבונית ${invoiceId.substring(0, 8)}`)
       setIsPdfDialogOpen(true)
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error fetching PDF URL:', error)
       toast({
         title: "שגיאה",
-        description: "אירעה שגיאה בטעינת קובץ ה-PDF",
+        description: `אירעה שגיאה בטעינת קובץ ה-PDF: ${error.message || 'שגיאה לא ידועה'}`,
         variant: "destructive"
       })
     }
@@ -371,20 +441,40 @@ export default function InvoicesPage() {
     if (!editingPhone || !clientId) return
     
     try {
+      setIsSubmitting(true)
       console.log('Updating phone for client:', clientId, 'to:', editingPhone.value)
-      const { error, data } = await supabase
-        .from('clients')
+      
+      // First try direct update
+      const { error: directUpdateError } = await supabase
+        .from("clients")
         .update({ phone: editingPhone.value || null })
-        .eq('id', clientId)
-        .select()
+        .eq("id", clientId)
       
-      if (error) {
-        console.error('Database error updating phone:', error)
-        throw error
-      }
-      
-      if (!data || data.length === 0) {
-        throw new Error('No client record was updated')
+      if (directUpdateError) {
+        console.error('Error directly updating phone:', directUpdateError)
+        
+        // Use the RPC procedure as fallback
+        const { data, error } = await supabase.rpc(
+          'update_client_contact_info',
+          { 
+            client_id_param: clientId,
+            phone_param: editingPhone.value || null
+          }
+        )
+        
+        if (error) {
+          console.error('Error calling update procedure:', error)
+          throw error
+        }
+        
+        if (!data.success) {
+          console.error('Update failed:', data.error)
+          throw new Error(data.error || 'שגיאה בעדכון מספר הטלפון')
+        }
+        
+        console.log('Update successful via RPC:', data)
+      } else {
+        console.log('Direct update successful')
       }
       
       toast({
@@ -392,7 +482,7 @@ export default function InvoicesPage() {
         description: "מספר הטלפון עודכן בהצלחה"
       })
       
-      // Update local state
+      // Update local state for all invoices with this client ID
       setInvoices(prev => prev.map(invoice => 
         invoice.client_id === clientId 
           ? { ...invoice, client_phone: editingPhone.value || '—' } 
@@ -401,6 +491,9 @@ export default function InvoicesPage() {
       
       setEditingPhone(null)
       setHasUnsavedChanges(false)
+      
+      // Refresh invoices to ensure data consistency
+      await refreshInvoices()
     } catch (error) {
       console.error('Error updating phone:', error)
       toast({
@@ -408,6 +501,8 @@ export default function InvoicesPage() {
         description: "אירעה שגיאה בעדכון מספר הטלפון",
         variant: "destructive"
       })
+    } finally {
+      setIsSubmitting(false)
     }
   }
   
@@ -415,20 +510,40 @@ export default function InvoicesPage() {
     if (!editingEmail || !clientId) return
     
     try {
+      setIsSubmitting(true)
       console.log('Updating email for client:', clientId, 'to:', editingEmail.value)
-      const { error, data } = await supabase
-        .from('clients')
+      
+      // First try direct update
+      const { error: directUpdateError } = await supabase
+        .from("clients")
         .update({ email: editingEmail.value || null })
-        .eq('id', clientId)
-        .select()
+        .eq("id", clientId)
       
-      if (error) {
-        console.error('Database error updating email:', error)
-        throw error
-      }
-      
-      if (!data || data.length === 0) {
-        throw new Error('No client record was updated')
+      if (directUpdateError) {
+        console.error('Error directly updating email:', directUpdateError)
+        
+        // Use the RPC procedure as fallback
+        const { data, error } = await supabase.rpc(
+          'update_client_contact_info',
+          { 
+            client_id_param: clientId,
+            email_param: editingEmail.value || null
+          }
+        )
+        
+        if (error) {
+          console.error('Error calling update procedure:', error)
+          throw error
+        }
+        
+        if (!data.success) {
+          console.error('Update failed:', data.error)
+          throw new Error(data.error || 'שגיאה בעדכון כתובת האימייל')
+        }
+        
+        console.log('Update successful via RPC:', data)
+      } else {
+        console.log('Direct update successful')
       }
       
       toast({
@@ -436,7 +551,7 @@ export default function InvoicesPage() {
         description: "כתובת האימייל עודכנה בהצלחה"
       })
       
-      // Update local state - update ALL invoices with this client_id
+      // Update local state for all invoices with this client ID
       setInvoices(prev => prev.map(invoice => 
         invoice.client_id === clientId 
           ? { ...invoice, client_email: editingEmail.value || '—' } 
@@ -445,6 +560,9 @@ export default function InvoicesPage() {
       
       setEditingEmail(null)
       setHasUnsavedChanges(false)
+      
+      // Refresh invoices to ensure data consistency
+      await refreshInvoices()
     } catch (error) {
       console.error('Error updating email:', error)
       toast({
@@ -452,6 +570,8 @@ export default function InvoicesPage() {
         description: "אירעה שגיאה בעדכון כתובת האימייל",
         variant: "destructive"
       })
+    } finally {
+      setIsSubmitting(false)
     }
   }
   
@@ -479,7 +599,7 @@ export default function InvoicesPage() {
   return (
     <PageTransition>
       <div className="space-y-6" dir="rtl">
-        <div className="flex justify-between items-center">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0">
           <h1 className="page-heading mb-0">חשבוניות</h1>
           <Button asChild>
             <Link href="/invoices/create" className="flex flex-row-reverse items-center">
@@ -490,243 +610,425 @@ export default function InvoicesPage() {
         </div>
         
         <Card>
-          <div className="p-4 border-b">
-            <div className="flex gap-3 mb-4">
+          <div className="p-3 sm:p-4 border-b">
+            <div className="flex flex-col sm:flex-row gap-3 mb-4">
               <div className="relative flex-1">
                 <Search className="absolute right-3 top-1/2 transform -translate-y-1/2 text-muted-foreground h-4 w-4" />
                 <Input 
                   placeholder="חיפוש חשבוניות..." 
-                  className="pr-10 text-right"
+                  className="pr-10 text-right w-full"
                   dir="rtl"
                 />
               </div>
-              <Select dir="rtl">
-                <SelectTrigger className="w-[180px] text-right">
-                  <SelectValue placeholder="סטטוס" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">הכל</SelectItem>
-                  <SelectItem value="pending">ממתין</SelectItem>
-                  <SelectItem value="paid">שולם</SelectItem>
-                  <SelectItem value="overdue">באיחור</SelectItem>
-                </SelectContent>
-              </Select>
-              <Button variant="outline" className="flex flex-row-reverse items-center">
-                <Filter className="h-4 w-4 mr-2 ml-0" />
-                סינון
-              </Button>
+              <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                <div className="flex-1 sm:flex-none min-w-[120px]">
+                  <Select dir="rtl">
+                    <SelectTrigger className="w-full text-right">
+                      <SelectValue placeholder="סטטוס" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">הכל</SelectItem>
+                      <SelectItem value="pending">ממתין</SelectItem>
+                      <SelectItem value="paid">שולם</SelectItem>
+                      <SelectItem value="overdue">באיחור</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button variant="outline" className="flex flex-row-reverse items-center flex-shrink-0 flex-1 sm:flex-none">
+                  <Filter className="h-4 w-4 mr-2 ml-0" />
+                  סינון
+                </Button>
+              </div>
             </div>
             
             {selectedInvoices.length > 0 && (
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2 mt-4">
                 <span className="text-sm text-muted-foreground">
                   {selectedInvoices.length} חשבוניות נבחרו
                 </span>
-                <Button variant="outline" size="sm">
-                  שלח תזכורת
-                </Button>
-                <Button variant="outline" size="sm">
-                  הורד PDF
-                </Button>
-                <Button variant="outline" size="sm" className="text-destructive">
-                  מחק
-                </Button>
+                <div className="flex flex-wrap gap-2 mt-1 sm:mt-0">
+                  <Button variant="outline" size="sm">
+                    שלח תזכורת
+                  </Button>
+                  <Button variant="outline" size="sm">
+                    הורד PDF
+                  </Button>
+                  <Button variant="outline" size="sm" className="text-destructive">
+                    מחק
+                  </Button>
+                </div>
               </div>
             )}
           </div>
           
-          <div className="overflow-x-auto">
-            <table className="w-full table-fixed" dir="rtl">
-              <colgroup>
-                <col style={{ width: "4%" }} /> {/* Checkbox */}
-                <col style={{ width: "13%" }} /> {/* Client */}
-                <col style={{ width: "10%" }} /> {/* Invoice # */}
-                <col style={{ width: "13%" }} /> {/* Phone */}
-                <col style={{ width: "13%" }} /> {/* Email */}
-                <col style={{ width: "10%" }} /> {/* View */}
-                <col style={{ width: "8%" }} /> {/* Amount */}
-                <col style={{ width: "9%" }} /> {/* Issue Date */}
-                <col style={{ width: "10%" }} /> {/* Due Date */}
-                <col style={{ width: "10%" }} /> {/* Status */}
-              </colgroup>
-              <thead>
-                <tr className="border-b text-center bg-gray-50">
-                  <th className="p-3 font-medium text-center">
-                    <Checkbox
-                      checked={selectedInvoices.length === invoices.length}
-                      onCheckedChange={toggleAllInvoices}
-                    />
-                  </th>
-                  <th className="p-3 font-medium text-center">לקוח</th>
-                  <th className="p-3 font-medium text-center">מספר חשבונית</th>
-                  <th className="p-3 font-medium text-center">טלפון</th>
-                  <th className="p-3 font-medium text-center">אימייל</th>
-                  <th className="p-3 font-medium text-center">צפייה בחשבונית</th>
-                  <th className="p-3 font-medium text-center">סכום</th>
-                  <th className="p-3 font-medium text-center">תאריך הנפקה</th>
-                  <th className="p-3 font-medium text-center">תאריך לתשלום</th>
-                  <th className="p-3 font-medium text-center">סטטוס</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? (
-                  <tr>
-                    <td colSpan={10} className="text-center p-8">
-                      <div className="flex justify-center">
-                        <div className="animate-spin h-6 w-6 border-2 border-primary border-t-transparent rounded-full"></div>
-                      </div>
-                    </td>
+          <div className="overflow-x-auto relative w-full block touch-pan-x">
+            {/* Desktop table layout */}
+            <div className="hidden md:block w-full max-w-full">
+              <table className="w-full border-collapse table-fixed" style={{ tableLayout: 'fixed', minWidth: '800px', maxWidth: '100%' }}>
+                <thead>
+                  <tr className="bg-muted/50">
+                    <th className="p-2 text-right w-[4%]">
+                      <Checkbox 
+                        checked={selectedInvoices.length === invoices.length && invoices.length > 0}
+                        onCheckedChange={toggleAllInvoices}
+                      />
+                    </th>
+                    <th className="p-2 text-center w-[15%] text-sm font-medium">שם הלקוח</th>
+                    <th className="p-2 text-center w-[10%] text-sm font-medium">מספר חשבונית</th>
+                    <th className="p-2 text-center w-[12%] text-sm font-medium">טלפון</th>
+                    <th className="p-2 text-center w-[17%] text-sm font-medium">אימייל</th>
+                    <th className="p-2 text-center w-[10%] text-sm font-medium">קובץ PDF</th>
+                    <th className="p-2 text-center w-[10%] text-sm font-medium">סכום</th>
+                    <th className="p-2 text-center w-[12%] text-sm font-medium">תאריך הנפקה</th>
+                    <th className="p-2 text-center w-[12%] text-sm font-medium">תאריך לתשלום</th>
+                    <th className="p-2 text-center w-[7%] text-sm font-medium">סטטוס</th>
                   </tr>
-                ) : invoices.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="text-center p-8 text-muted-foreground">
-                      לא נמצאו חשבוניות
-                    </td>
-                  </tr>
-                ) : (
-                  invoices.map((invoice) => (
-                    <tr 
-                      key={invoice.id} 
-                      className={`border-b hover:bg-muted/50 transition-colors text-center ${
-                        invoice.status === "overdue" ? "bg-rose-50" :
-                        invoice.status === "paid" ? "bg-green-50" : ""
-                      }`}
-                    >
-                      <td className="p-2 text-center">
-                        <Checkbox
-                          checked={selectedInvoices.includes(invoice.id)}
-                          onCheckedChange={() => toggleInvoice(invoice.id)}
-                        />
-                      </td>
-                      <td className="p-2 text-center font-medium">
-                        {invoice.client_name}
-                      </td>
-                      <td className="p-2 text-center">{invoice.number || invoice.id.substring(0, 8)}</td>
-                      <td className="p-2 text-center space-y-1">
-                        {editingPhone && editingPhone.id === invoice.id ? (
-                          <div ref={phoneInputRef} className="flex flex-col space-y-1 items-center mx-auto">
-                            <Input
-                              value={editingPhone.value}
-                              onChange={(e) => handlePhoneChange(e.target.value)}
-                              className="h-7 text-center w-auto min-w-[120px]"
-                              dir="rtl"
-                              autoFocus
-                              style={{ width: `${Math.max(120, editingPhone.value.length * 10)}px` }}
-                            />
-                            <Button
-                              size="sm"
-                              className="h-6 px-2 text-xs"
-                              onClick={() => savePhoneEdit(invoice.id, invoice.client_id)}
-                            >
-                              שמור
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col items-center gap-1">
-                            <div>{invoice.client_phone}</div>
-                            <Button 
-                              variant="secondary" 
-                              size="sm"
-                              className="h-5 px-2 bg-gray-100 hover:bg-gray-200 rounded-full text-xs"
-                              onClick={() => startEditingPhone(invoice.id, invoice.client_phone)}
-                            >
-                              <Edit className="h-2.5 w-2.5 ml-1" />
-                              עריכה
-                            </Button>
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2 text-center space-y-1">
-                        {editingEmail && editingEmail.id === invoice.id ? (
-                          <div ref={emailInputRef} className="flex flex-col space-y-1 items-center mx-auto">
-                            <Input
-                              value={editingEmail.value}
-                              onChange={(e) => handleEmailChange(e.target.value)}
-                              className="h-7 text-center w-auto min-w-[120px]"
-                              dir="rtl"
-                              autoFocus
-                              style={{ width: `${Math.max(120, editingEmail.value.length * 8)}px` }}
-                            />
-                            <Button
-                              size="sm"
-                              className="h-6 px-2 text-xs"
-                              onClick={() => saveEmailEdit(invoice.id, invoice.client_id)}
-                            >
-                              שמור
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col items-center gap-1">
-                            <div>{invoice.client_email}</div>
-                            <Button 
-                              variant="secondary" 
-                              size="sm"
-                              className="h-5 px-2 bg-gray-100 hover:bg-gray-200 rounded-full text-xs"
-                              onClick={() => startEditingEmail(invoice.id, invoice.client_email)}
-                            >
-                              <Edit className="h-2.5 w-2.5 ml-1" />
-                              עריכה
-                            </Button>
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2 text-center">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex items-center gap-1 mx-auto h-7 px-2 text-xs"
-                          onClick={() => openPdfDialog(
-                            invoice.id, 
-                            invoice.pdf_url, 
-                            invoice.number || invoice.id.substring(0, 8)
-                          )}
-                        >
-                          <Eye className="h-2.5 w-2.5" />
-                          לחץ כאן
-                        </Button>
-                      </td>
-                      <td className="p-2 text-center">
-                        <Money amount={invoice.amount} />
-                      </td>
-                      <td className="p-2 text-center">
-                        {formatDate(invoice.issue_date)}
-                      </td>
-                      <td className="p-2 text-center">
-                        {formatDate(invoice.due_date)}
-                      </td>
-                      <td className="p-2 text-center">
-                        <span className={`inline-block px-2 py-1 rounded-full text-xs ${
-                          invoice.status === "paid"
-                            ? "bg-green-50 text-green-700"
-                            : invoice.status === "overdue"
-                              ? "bg-rose-50 text-rose-700"
-                              : "bg-amber-50 text-amber-700"
-                        }`}>
-                          {invoice.status === "paid" 
-                            ? "שולם" 
-                            : invoice.status === "overdue"
-                              ? "באיחור"
-                              : "פתוחה"}
-                        </span>
+                </thead>
+                <tbody>
+                  {loading ? (
+                    <tr>
+                      <td colSpan={9} className="text-center py-6">
+                        <div className="flex justify-center">
+                          <div className="animate-spin h-6 w-6 border-2 border-primary border-t-transparent rounded-full"></div>
+                        </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : invoices.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="text-center py-6 text-muted-foreground">
+                        לא נמצאו חשבוניות
+                      </td>
+                    </tr>
+                  ) : (
+                    invoices.map((invoice) => (
+                      <tr 
+                        key={invoice.id} 
+                        className={`border-b hover:bg-muted/30 transition-all duration-150 hover:min-h-[90px] min-h-[65px] ${
+                          invoice.status === "overdue" ? "bg-rose-50" :
+                          invoice.status === "paid" ? "bg-green-50" : ""
+                        }`}
+                        style={{ transition: "all 0.3s ease" }}
+                      >
+                        <td className="p-2 text-right">
+                          <Checkbox
+                            checked={selectedInvoices.includes(invoice.id)}
+                            onCheckedChange={() => toggleInvoice(invoice.id)}
+                            className="mr-2"
+                          />
+                        </td>
+                        <td className="p-2 text-center font-medium">
+                          <TextWithOverflow>
+                            {invoice.client_name}
+                          </TextWithOverflow>
+                        </td>
+                        <td className="p-2 text-center">
+                          <TextWithOverflow>
+                            {invoice.number || '—'}
+                          </TextWithOverflow>
+                        </td>
+                        <td className="p-2 text-center space-y-1">
+                          {editingPhone && editingPhone.id === invoice.id ? (
+                            <div ref={phoneInputRef} className="flex flex-col space-y-1 items-center mx-auto">
+                              <Input
+                                value={editingPhone.value}
+                                onChange={(e) => handlePhoneChange(e.target.value)}
+                                className="h-7 text-center w-full max-w-[120px]"
+                                dir="rtl"
+                                autoFocus
+                              />
+                              <Button
+                                size="sm"
+                                className="h-6 px-2 text-xs"
+                                onClick={() => savePhoneEdit(invoice.id, invoice.client_id)}
+                              >
+                                שמור
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col items-center gap-1">
+                              <TextWithOverflow>
+                                {invoice.client_phone}
+                              </TextWithOverflow>
+                              <Button 
+                                variant="secondary" 
+                                size="sm"
+                                className="h-5 px-2 bg-gray-100 hover:bg-gray-200 rounded-full text-xs"
+                                onClick={() => startEditingPhone(invoice.id, invoice.client_phone)}
+                              >
+                                <Edit className="h-2.5 w-2.5 ml-1" />
+                                עריכה
+                              </Button>
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2 text-center space-y-1">
+                          {editingEmail && editingEmail.id === invoice.id ? (
+                            <div ref={emailInputRef} className="flex flex-col space-y-1 items-center mx-auto">
+                              <Input
+                                value={editingEmail.value}
+                                onChange={(e) => handleEmailChange(e.target.value)}
+                                className="h-7 text-center w-full max-w-[120px]"
+                                dir="rtl"
+                                autoFocus
+                              />
+                              <Button
+                                size="sm"
+                                className="h-6 px-2 text-xs"
+                                onClick={() => saveEmailEdit(invoice.id, invoice.client_id)}
+                              >
+                                שמור
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col items-center gap-1">
+                              <TextWithOverflow dir="ltr">
+                                {invoice.client_email}
+                              </TextWithOverflow>
+                              <Button 
+                                variant="secondary" 
+                                size="sm"
+                                className="h-5 px-2 bg-gray-100 hover:bg-gray-200 rounded-full text-xs"
+                                onClick={() => startEditingEmail(invoice.id, invoice.client_email)}
+                              >
+                                <Edit className="h-2.5 w-2.5 ml-1" />
+                                עריכה
+                              </Button>
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2 text-center">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="flex items-center gap-1 mx-auto h-7 px-2 text-xs whitespace-normal"
+                            onClick={() => openPdfDialog(
+                              invoice.id, 
+                              invoice.pdf_url, 
+                              invoice.number || invoice.id.substring(0, 8)
+                            )}
+                          >
+                            <Eye className="h-2.5 w-2.5" />
+                            לחץ כאן
+                          </Button>
+                        </td>
+                        <td className="p-2 text-center break-words whitespace-normal">
+                          <Money amount={invoice.amount} />
+                        </td>
+                        <td className="p-2 text-center break-words whitespace-normal">
+                          {formatDate(invoice.issue_date)}
+                        </td>
+                        <td className="p-2 text-center break-words whitespace-normal">
+                          {formatDate(invoice.due_date)}
+                        </td>
+                        <td className="p-2 text-center">
+                          <span className={`inline-block px-2 py-1 rounded-full text-xs whitespace-normal ${
+                            invoice.status === "paid"
+                              ? "bg-green-50 text-green-700"
+                              : invoice.status === "overdue"
+                                ? "bg-rose-50 text-rose-700"
+                                : "bg-amber-50 text-amber-700"
+                          }`}>
+                            {invoice.status === "paid" 
+                              ? "שולם" 
+                              : invoice.status === "overdue"
+                                ? "באיחור"
+                                : "פתוחה"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            
+            {/* For mobile: Card-based layout */}
+            <div className="block md:hidden">
+              {loading ? (
+                <div className="flex justify-center py-6">
+                  <div className="animate-spin h-6 w-6 border-2 border-primary border-t-transparent rounded-full"></div>
+                </div>
+              ) : invoices.length === 0 ? (
+                <div className="text-center py-6 text-muted-foreground">
+                  לא נמצאו חשבוניות
+                </div>
+              ) : (
+                <div className="space-y-4 p-3">
+                  {invoices.map((invoice) => (
+                    <div 
+                      key={invoice.id}
+                      className={`border rounded-lg p-3 text-right shadow-sm transition-all duration-150 hover:shadow-md active:scale-[0.99] ${
+                        invoice.status === "overdue" ? "bg-rose-50 border-rose-200" :
+                        invoice.status === "paid" ? "bg-green-50 border-green-200" : "bg-white"
+                      }`}
+                    >
+                      <div className="flex flex-wrap justify-between items-start mb-3 gap-2">
+                        <div className="flex-grow">
+                          <h3 className="font-medium text-base break-words">{invoice.client_name}</h3>
+                          <div className="flex items-center mt-1 gap-2">
+                            <p className="text-sm text-muted-foreground">מספר:</p>
+                            <p className="text-sm font-semibold">{invoice.number || '—'}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Checkbox
+                            checked={selectedInvoices.includes(invoice.id)}
+                            onCheckedChange={() => toggleInvoice(invoice.id)}
+                            className="mr-2"
+                          />
+                          <span className={`inline-block px-2 py-1 rounded-full text-xs whitespace-normal ${
+                            invoice.status === "paid"
+                              ? "bg-green-100 text-green-700"
+                              : invoice.status === "overdue"
+                                ? "bg-rose-100 text-rose-700"
+                                : "bg-amber-100 text-amber-700"
+                          }`}>
+                            {invoice.status === "paid" 
+                              ? "שולם" 
+                              : invoice.status === "overdue"
+                                ? "באיחור"
+                                : "פתוחה"}
+                          </span>
+                        </div>
+                      </div>
+                      
+                      <div className="grid grid-cols-2 gap-3 mb-3">
+                        <div>
+                          <p className="text-xs text-muted-foreground">סכום</p>
+                          <p className="text-sm font-medium break-words"><Money amount={invoice.amount} /></p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-muted-foreground">תאריך לתשלום</p>
+                          <p className="text-sm break-words">{formatDate(invoice.due_date)}</p>
+                        </div>
+                      </div>
+                      
+                      <div className="grid grid-cols-1 xs:grid-cols-2 gap-3 mb-3">
+                        <div className="w-full">
+                          <p className="text-xs text-muted-foreground">טלפון</p>
+                          {editingPhone && editingPhone.id === invoice.id ? (
+                            <div ref={phoneInputRef} className="flex flex-col space-y-1 items-start w-full">
+                              <Input
+                                value={editingPhone.value}
+                                onChange={(e) => handlePhoneChange(e.target.value)}
+                                className="h-7 text-right w-full"
+                                dir="rtl"
+                                autoFocus
+                              />
+                              <div className="flex justify-between w-full mt-1 gap-2">
+                                <Button
+                                  size="sm"
+                                  className="h-6 px-2 text-xs flex-1"
+                                  onClick={() => savePhoneEdit(invoice.id, invoice.client_id)}
+                                  isLoading={isSubmitting}
+                                >
+                                  שמור
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-6 px-2 text-xs flex-1"
+                                  onClick={() => setEditingPhone(null)}
+                                >
+                                  ביטול
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-1">
+                              <p className="text-sm break-all overflow-hidden flex-grow" dir="ltr" style={{ wordBreak: 'break-word', hyphens: 'auto' }}>
+                                {invoice.client_phone}
+                              </p>
+                              <Button 
+                                variant="ghost" 
+                                size="sm"
+                                className="h-5 w-5 p-0 flex-shrink-0"
+                                onClick={() => startEditingPhone(invoice.id, invoice.client_phone)}
+                              >
+                                <Edit className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                        <div className="w-full">
+                          <p className="text-xs text-muted-foreground">אימייל</p>
+                          {editingEmail && editingEmail.id === invoice.id ? (
+                            <div ref={emailInputRef} className="flex flex-col space-y-1 items-start w-full">
+                              <Input
+                                value={editingEmail.value}
+                                onChange={(e) => handleEmailChange(e.target.value)}
+                                className="h-7 text-right w-full"
+                                dir="rtl"
+                                autoFocus
+                              />
+                              <div className="flex justify-between w-full mt-1 gap-2">
+                                <Button
+                                  size="sm"
+                                  className="h-6 px-2 text-xs flex-1"
+                                  onClick={() => saveEmailEdit(invoice.id, invoice.client_id)}
+                                  isLoading={isSubmitting}
+                                >
+                                  שמור
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-6 px-2 text-xs flex-1"
+                                  onClick={() => setEditingEmail(null)}
+                                >
+                                  ביטול
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-1">
+                              <p className="text-sm break-all overflow-hidden flex-grow" dir="ltr" style={{ wordBreak: 'break-word', hyphens: 'auto' }}>
+                                {invoice.client_email}
+                              </p>
+                              <Button 
+                                variant="ghost" 
+                                size="sm"
+                                className="h-5 w-5 p-0 flex-shrink-0"
+                                onClick={() => startEditingEmail(invoice.id, invoice.client_email)}
+                              >
+                                <Edit className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="w-full mt-2"
+                        onClick={() => openPdfDialog(
+                          invoice.id, 
+                          invoice.pdf_url, 
+                          invoice.number || invoice.id.substring(0, 8)
+                        )}
+                      >
+                        <Eye className="h-3 w-3 ml-2" />
+                        צפייה בחשבונית
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </Card>
         
         {/* PDF Viewer Dialog */}
         <Dialog open={isPdfDialogOpen} onOpenChange={setIsPdfDialogOpen}>
-          <DialogContent className="max-w-4xl max-h-[90vh]" dir="rtl">
+          <DialogContent className="max-w-4xl w-[90vw] max-h-[90vh] p-4 sm:p-6" dir="rtl">
             <DialogHeader>
-              <DialogTitle className="text-right">
+              <DialogTitle className="text-right text-lg sm:text-xl">
                 {currentInvoiceNumber}
               </DialogTitle>
             </DialogHeader>
             
-            <div className="h-[60vh] overflow-auto bg-gray-100 rounded-md border">
+            <div className="h-[50vh] sm:h-[60vh] overflow-auto bg-gray-100 rounded-md border">
               {currentPdfUrl ? (
                 <iframe
                   src={`${currentPdfUrl}#toolbar=0`}
@@ -740,17 +1042,17 @@ export default function InvoicesPage() {
               )}
             </div>
             
-            <DialogFooter className="flex justify-center gap-4">
+            <DialogFooter className="flex flex-col sm:flex-row justify-center gap-3 sm:gap-4 mt-4">
               <Button 
                 onClick={handleDownloadPdf}
-                className="flex gap-2 items-center"
+                className="flex gap-2 items-center w-full sm:w-auto"
               >
                 <Download className="h-4 w-4" />
                 להורדה
               </Button>
               <Button 
                 onClick={handleSharePdf}
-                className="flex gap-2 items-center"
+                className="flex gap-2 items-center w-full sm:w-auto"
               >
                 <Share2 className="h-4 w-4" />
                 לשיתוף
@@ -761,15 +1063,15 @@ export default function InvoicesPage() {
         
         {/* Confirm Save Dialog */}
         <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
-          <AlertDialogContent dir="rtl">
+          <AlertDialogContent className="max-w-md w-[90vw]" dir="rtl">
             <AlertDialogHeader>
               <AlertDialogTitle>האם לשמור את השינויים?</AlertDialogTitle>
               <AlertDialogDescription>
                 ביצעת שינויים שלא נשמרו. האם ברצונך לשמור את השינויים?
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel onClick={handleCancelSave}>ביטול</AlertDialogCancel>
+            <AlertDialogFooter className="flex-col sm:flex-row gap-2 sm:gap-0">
+              <AlertDialogCancel onClick={handleCancelSave} className="mt-0">ביטול</AlertDialogCancel>
               <AlertDialogAction onClick={handleConfirmSave}>שמור</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Money } from "@/components/ui/money"
-import { BarChart3, ArrowUpRight, ArrowDownRight, Clock, ArrowRight, Banknote, FileText, Users, Plus } from "lucide-react"
+import { BarChart3, ArrowUpRight, ArrowDownRight, Clock, ArrowRight, Banknote, FileText, Users, Plus, BarChart, LineChart, PieChart, HelpCircle } from "lucide-react"
 import Link from "next/link"
 import {
   ResponsiveContainer,
@@ -16,8 +16,20 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
+  BarChart as RechartsBarChart,
+  Bar,
+  LineChart as RechartsLineChart,
+  Line,
 } from "recharts"
 import { supabase } from "@/lib/supabaseClient"
+import { WalletIcon, ReceiptIcon, CheckCircleIcon, UsersIcon } from "lucide-react"
+import { useRouter } from "next/navigation"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 
 type Invoice = {
   id: string;
@@ -34,10 +46,29 @@ type Client = {
   name: string;
 };
 
+type ChartType = 'cashFlow' | 'clientCount' | 'invoiceCount' | 'invoiceAging';
+
+const isValidDate = (d: any): d is Date => d instanceof Date && !isNaN(d.getTime());
+
+// Define a component for the button content
+const ChartButtonContent = ({
+  chartType,
+}: { chartType: ChartType })=> (
+  <div className="flex items-center gap-1">
+    {chartType === 'cashFlow' && <BarChart3 className="h-4 w-4" />}
+    {chartType === 'clientCount' && <Users className="h-4 w-4" />}
+    {chartType === 'invoiceCount' && <FileText className="h-4 w-4" />}
+    {chartType === 'invoiceAging' && <Clock className="h-4 w-4" />}
+    <span>סוג נתונים</span>
+  </div>
+);
+
 export default function DashboardPage() {
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [clients, setClients] = useState<Client[]>([])
   const [loading, setLoading] = useState(true)
+  const [chartType, setChartType] = useState<ChartType>('cashFlow')
+  const router = useRouter()
 
   useEffect(() => {
     const fetchData = async () => {
@@ -45,11 +76,14 @@ export default function DashboardPage() {
       // Fetch invoices with client info
       const { data: invoicesData, error: invoicesError } = await supabase
         .from("invoices")
-        .select("id, client_id, number, amount, issue_date, due_date, status")
+        .select("id, client_id, number, amount, issue_date, due_date, status, created_at")
         .order("created_at", { ascending: false })
+      
       const { data: clientsData, error: clientsError } = await supabase
         .from("clients")
-        .select("id, name")
+        .select("id, name, created_at")
+        .order("created_at", { ascending: false })
+      
       if (invoicesData && clientsData) {
         // Map client names into invoices
         const clientMap = Object.fromEntries(clientsData.map(c => [c.id, c.name]))
@@ -69,10 +103,70 @@ export default function DashboardPage() {
   const overdueInvoices = invoices.filter(i => i.status === "overdue")
   const paidInvoices = invoices.filter(i => i.status === "paid")
   const totalToReceive = openInvoices.reduce((sum, i) => sum + (i.amount || 0), 0)
+  const totalOverdue = overdueInvoices.reduce((sum, i) => sum + (i.amount || 0), 0)
   const totalPaid = paidInvoices.reduce((sum, i) => sum + (i.amount || 0), 0)
+  
+  // Calculate VAT (17% in Israel)
+  const vatRate = 0.17
+  const vatToReceive = totalToReceive * vatRate
+  
+  // Calculate invoices due soon (within next 14 days)
+  const currentDate = new Date()
+  const twoWeeksFromNow = new Date()
+  twoWeeksFromNow.setDate(currentDate.getDate() + 14)
+  
+  const invoicesDueSoon = openInvoices.filter(inv => {
+    const dueDate = new Date(inv.due_date)
+    return dueDate >= currentDate && dueDate <= twoWeeksFromNow
+  })
+  
+  const totalDueSoon = invoicesDueSoon.reduce((sum, i) => sum + (i.amount || 0), 0)
+  
+  // Calculate expected cash flow (due in next 30 days)
+  const thirtyDaysFromNow = new Date()
+  thirtyDaysFromNow.setDate(currentDate.getDate() + 30)
+  
+  const expectedCashFlow = openInvoices.filter(inv => {
+    const dueDate = new Date(inv.due_date)
+    return dueDate >= currentDate && dueDate <= thirtyDaysFromNow
+  }).reduce((sum, i) => sum + (i.amount || 0), 0)
+  
+  // Calculate invoice aging data
+  const today = new Date();
+  const agingData = [
+    { range: '0-30 יום', count: 0, amount: 0 },
+    { range: '31-60 יום', count: 0, amount: 0 },
+    { range: '61-90 יום', count: 0, amount: 0 },
+    { range: '90+ יום', count: 0, amount: 0 },
+  ];
+
+  overdueInvoices.forEach(inv => {
+    const dueDate = new Date(inv.due_date);
+    if (!isValidDate(dueDate)) return; // Skip if due date is invalid
+
+    const timeDiff = today.getTime() - dueDate.getTime();
+    const daysOverdue = Math.floor(timeDiff / (1000 * 3600 * 24));
+
+    if (daysOverdue >= 0 && daysOverdue <= 30) {
+      agingData[0].count++;
+      agingData[0].amount += (inv.amount || 0);
+    } else if (daysOverdue > 30 && daysOverdue <= 60) {
+      agingData[1].count++;
+      agingData[1].amount += (inv.amount || 0);
+    } else if (daysOverdue > 60 && daysOverdue <= 90) {
+      agingData[2].count++;
+      agingData[2].amount += (inv.amount || 0);
+    } else if (daysOverdue > 90) {
+      agingData[3].count++;
+      agingData[3].amount += (inv.amount || 0);
+    }
+  });
+
   // For chart: group by month and status
   const months = ["ינו", "פבר", "מרץ", "אפר", "מאי", "יונ", "יול", "אוג", "ספט", "אוק", "נוב", "דצמ"]
-  const chartData = months.map((month, idx) => {
+  
+  // Cash flow chart data
+  const cashFlowData = months.map((month, idx) => {
     const monthInvoices = invoices.filter(i => {
       const d = new Date(i.issue_date)
       return d.getMonth() === idx
@@ -84,6 +178,74 @@ export default function DashboardPage() {
       overdue: monthInvoices.filter(i => i.status === "overdue").reduce((sum, i) => sum + (i.amount || 0), 0),
     }
   })
+  
+  // Client count chart data
+  const clientCountData = months.map((month, idx) => {
+    // Count clients with invoices in this month
+    const clientsThisMonth = new Set()
+    invoices.forEach(i => {
+      const d = new Date(i.issue_date)
+      if (d.getMonth() === idx) {
+        clientsThisMonth.add(i.client_id)
+      }
+    })
+    return {
+      month,
+      clients: clientsThisMonth.size,
+    }
+  })
+  
+  // Invoice count chart data
+  const invoiceCountData = months.map((month, idx) => {
+    const monthInvoices = invoices.filter(i => {
+      const d = new Date(i.issue_date)
+      return d.getMonth() === idx
+    })
+    return {
+      month,
+      paid: monthInvoices.filter(i => i.status === "paid").length,
+      pending: monthInvoices.filter(i => i.status === "open").length,
+      overdue: monthInvoices.filter(i => i.status === "overdue").length,
+    }
+  })
+  
+  // Get chart data based on selected type
+  const getChartData = () => {
+    switch (chartType) {
+      case 'cashFlow':
+        return cashFlowData
+      case 'clientCount':
+        return clientCountData
+      case 'invoiceCount':
+        return invoiceCountData
+      case 'invoiceAging':
+        return agingData
+      default:
+        return cashFlowData
+    }
+  }
+  
+  // Get chart title based on selected type
+  const getChartTitle = () => {
+    switch (chartType) {
+      case 'cashFlow':
+        return 'מגמות תשלומים'
+      case 'clientCount':
+        return 'מספר לקוחות לפי חודש'
+      case 'invoiceCount':
+        return 'מספר חשבוניות לפי חודש'
+      case 'invoiceAging':
+        return 'גיל חשבוניות פתוחות'
+      default:
+        return 'מגמות תשלומים'
+    }
+  }
+
+  const latestClients = clients.map(client => ({
+    ...client,
+    openInvoices: openInvoices.filter(i => i.client_id === client.id).length,
+    amountDue: openInvoices.filter(i => i.client_id === client.id).reduce((sum, i) => sum + (i.amount || 0), 0)
+  }))
 
   return (
     <PageTransition>
@@ -91,149 +253,338 @@ export default function DashboardPage() {
         <div className="flex justify-between items-center">
           <h1 className="page-heading mb-0">דשבורד</h1>
           <Button asChild>
-            <Link href="/invoices/add-multistep">
+            <Link href="/invoices/create">
               <Plus className="h-4 w-4 ml-2" />
               חשבונית חדשה
             </Link>
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card animate>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">סכום לקבל</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-center justify-between">
-                <div className="text-2xl font-bold"><Money amount={totalToReceive} /></div>
-                <div className="bg-green-100 text-green-800 p-1 rounded-full">
-                  <ArrowUpRight className="h-4 w-4" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+          <Card className="hover:shadow-md transition-shadow duration-200">
+            <CardContent className="p-6">
+              <div className="flex flex-col">
+                <h3 className="text-xl font-semibold text-right mb-3">סכום לקבל</h3>
+                <div className="flex justify-between items-center">
+                  <div className="text-2xl font-bold text-right">
+                    <Money amount={totalToReceive} />
+                  </div>
+                  <div className="p-2 rounded-full bg-primary/10">
+                    <WalletIcon className="h-6 w-6 text-primary" />
+                  </div>
+                </div>
+                <div className="flex justify-between mt-3">
+                  <p className="text-sm text-muted-foreground">כולל מע"מ:</p>
+                  <p className="text-sm font-medium"><Money amount={totalToReceive + vatToReceive} /></p>
+                </div>
+                <div className="flex justify-between mt-1">
+                  <p className="text-sm text-rose-600">באיחור:</p>
+                  <p className="text-sm font-medium text-rose-600"><Money amount={totalOverdue} /></p>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-1">+12% מהחודש הקודם</p>
             </CardContent>
           </Card>
-          
-          <Card animate>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">חשבוניות פתוחות</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-center justify-between">
-                <div className="text-2xl font-bold">{openInvoices.length}</div>
-                <div className="bg-amber-100 text-amber-800 p-1 rounded-full">
-                  <Clock className="h-4 w-4" />
+
+          <Card className="hover:shadow-md transition-shadow duration-200">
+            <CardContent className="p-6">
+              <div className="flex flex-col">
+                <h3 className="text-xl font-semibold text-right mb-3">חשבוניות לתשלום</h3>
+                <div className="flex justify-between items-center">
+                  <div className="text-2xl font-bold text-right">
+                    {invoicesDueSoon.length}
+                  </div>
+                  <div className="p-2 rounded-full bg-amber-100">
+                    <ReceiptIcon className="h-6 w-6 text-amber-600" />
+                  </div>
+                </div>
+                <div className="flex justify-between mt-3">
+                  <p className="text-sm text-muted-foreground">ב-14 ימים הקרובים</p>
+                  <p className="text-sm font-medium"><Money amount={totalDueSoon} /></p>
+                </div>
+                <div className="mt-1">
+                  <p className="text-sm text-amber-600">דורש טיפול בקרוב</p>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-1">2 מהן באיחור</p>
             </CardContent>
           </Card>
-          
-          <Card animate>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">תשלומים שהתקבלו</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-center justify-between">
-                <div className="text-2xl font-bold"><Money amount={totalPaid} /></div>
-                <div className="bg-blue-100 text-blue-800 p-1 rounded-full">
-                  <Banknote className="h-4 w-4" />
+
+          <Card className="hover:shadow-md transition-shadow duration-200">
+            <CardContent className="p-6">
+              <div className="flex flex-col">
+                <h3 className="text-xl font-semibold text-right mb-3">הכנסות החודש</h3>
+                <div className="flex justify-between items-center">
+                  <div className="text-2xl font-bold text-right">
+                    <Money amount={totalPaid} />
+                  </div>
+                  <div className="p-2 rounded-full bg-green-100">
+                    <CheckCircleIcon className="h-6 w-6 text-green-600" />
+                  </div>
+                </div>
+                <div className="flex justify-between mt-3">
+                  <p className="text-sm text-muted-foreground">מע"מ שהתקבל:</p>
+                  <p className="text-sm font-medium"><Money amount={totalPaid * vatRate} /></p>
+                </div>
+                <div className="mt-1">
+                  <p className="text-sm text-green-600">החודש הנוכחי</p>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-1">החודש הנוכחי</p>
             </CardContent>
           </Card>
-          
-          <Card animate>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">לקוחות פעילים</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-center justify-between">
-                <div className="text-2xl font-bold">{clients.length}</div>
-                <div className="bg-purple-100 text-purple-800 p-1 rounded-full">
-                  <Users className="h-4 w-4" />
+
+          <Card className="hover:shadow-md transition-shadow duration-200">
+            <CardContent className="p-6">
+              <div className="flex flex-col">
+                <h3 className="text-xl font-semibold text-right mb-3">תזרים צפוי</h3>
+                <div className="flex justify-between items-center">
+                  <div className="text-2xl font-bold text-right">
+                    <Money amount={expectedCashFlow} />
+                  </div>
+                  <div className="p-2 rounded-full bg-blue-100">
+                    <BarChart3 className="h-6 w-6 text-blue-600" />
+                  </div>
+                </div>
+                <div className="flex justify-between mt-3">
+                  <p className="text-sm text-muted-foreground">צפי ל-30 ימים</p>
+                  <p className="text-sm font-medium"><Money amount={expectedCashFlow + (expectedCashFlow * vatRate)} /> כולל מע"מ</p>
+                </div>
+                <div className="mt-1">
+                  <p className="text-sm text-blue-600">על בסיס תאריכי תשלום</p>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-1">+1 לקוח החודש</p>
             </CardContent>
           </Card>
         </div>
         
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <Card className="lg:col-span-2">
-            <CardHeader>
-              <CardTitle>מגמות תשלומים</CardTitle>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle>{getChartTitle()}</CardTitle>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="flex items-center gap-1">
+                    {/* Content directly inside Button */}
+                    {chartType === 'cashFlow' && <BarChart3 className="h-4 w-4" />}
+                    {chartType === 'clientCount' && <Users className="h-4 w-4" />}
+                    {chartType === 'invoiceCount' && <FileText className="h-4 w-4" />}
+                    {chartType === 'invoiceAging' && <Clock className="h-4 w-4" />}
+                    <span>סוג נתונים</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => setChartType('cashFlow')}>
+                    <BarChart3 className="h-4 w-4 ml-2" />
+                    <span>תזרים מזומנים</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setChartType('clientCount')}>
+                    <Users className="h-4 w-4 ml-2" />
+                    <span>מספר לקוחות</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setChartType('invoiceCount')}>
+                    <FileText className="h-4 w-4 ml-2" />
+                    <span>מספר חשבוניות</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setChartType('invoiceAging')}>
+                    <Clock className="h-4 w-4 ml-2" />
+                    <span>גיל חשבוניות</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </CardHeader>
             <CardContent>
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={chartData}
-                    margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
-                  >
-                    <defs>
-                      <linearGradient id="colorPaid" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#22c55e" stopOpacity={0.8} />
-                        <stop offset="95%" stopColor="#22c55e" stopOpacity={0.2} />
-                      </linearGradient>
-                      <linearGradient id="colorPending" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#eab308" stopOpacity={0.8} />
-                        <stop offset="95%" stopColor="#eab308" stopOpacity={0.2} />
-                      </linearGradient>
-                      <linearGradient id="colorOverdue" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#ef4444" stopOpacity={0.8} />
-                        <stop offset="95%" stopColor="#ef4444" stopOpacity={0.2} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis 
-                      dataKey="month" 
-                      mirror 
-                      reversed
-                      tick={{ fontSize: 12 }}
-                    />
-                    <YAxis 
-                      orientation="right"
-                      mirror
-                      axisLine={false}
-                      tickLine={false} 
-                      tick={{ fontSize: 12 }}
-                      tickFormatter={(value) => `₪${value}`}
-                    />
-                    <Tooltip 
-                      formatter={(value, name) => [
-                        `₪${value}`,
-                        name === "paid" ? "שולמו" : 
-                        name === "pending" ? "בהמתנה" : "באיחור"
-                      ]}
-                      labelFormatter={(label) => `חודש: ${label}`}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="paid"
-                      stroke="#22c55e"
-                      fillOpacity={1}
-                      fill="url(#colorPaid)"
-                      name="שולמו"
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="pending"
-                      stroke="#eab308"
-                      fillOpacity={1}
-                      fill="url(#colorPending)"
-                      name="בהמתנה"
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="overdue"
-                      stroke="#ef4444"
-                      fillOpacity={1}
-                      fill="url(#colorOverdue)"
-                      name="באיחור"
-                    />
-                  </AreaChart>
+                  {chartType === 'cashFlow' && (
+                    <AreaChart
+                      data={cashFlowData}
+                      margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
+                    >
+                      <defs>
+                        <linearGradient id="colorPaid" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#22c55e" stopOpacity={0.8} />
+                          <stop offset="95%" stopColor="#22c55e" stopOpacity={0.2} />
+                        </linearGradient>
+                        <linearGradient id="colorPending" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#eab308" stopOpacity={0.8} />
+                          <stop offset="95%" stopColor="#eab308" stopOpacity={0.2} />
+                        </linearGradient>
+                        <linearGradient id="colorOverdue" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#ef4444" stopOpacity={0.8} />
+                          <stop offset="95%" stopColor="#ef4444" stopOpacity={0.2} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis 
+                        dataKey="month" 
+                        mirror 
+                        reversed
+                        tick={{ fontSize: 12 }}
+                      />
+                      <YAxis 
+                        orientation="right"
+                        mirror
+                        axisLine={false}
+                        tickLine={false} 
+                        tick={{ fontSize: 12 }}
+                        tickFormatter={(value) => `₪${value}`}
+                      />
+                      <Tooltip 
+                        formatter={(value, name) => [
+                          `₪${value}`,
+                          name === "paid" ? "שולמו" : 
+                          name === "pending" ? "בהמתנה" : "באיחור"
+                        ]}
+                        labelFormatter={(label) => `חודש: ${label}`}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="paid"
+                        stroke="#22c55e"
+                        fillOpacity={1}
+                        fill="url(#colorPaid)"
+                        name="שולמו"
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="pending"
+                        stroke="#eab308"
+                        fillOpacity={1}
+                        fill="url(#colorPending)"
+                        name="בהמתנה"
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="overdue"
+                        stroke="#ef4444"
+                        fillOpacity={1}
+                        fill="url(#colorOverdue)"
+                        name="באיחור"
+                      />
+                    </AreaChart>
+                  )}
+                  
+                  {chartType === 'clientCount' && (
+                    <RechartsBarChart
+                      data={clientCountData}
+                      margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis 
+                        dataKey="month" 
+                        mirror 
+                        reversed
+                        tick={{ fontSize: 12 }}
+                      />
+                      <YAxis 
+                        orientation="right"
+                        mirror
+                        axisLine={false}
+                        tickLine={false} 
+                        tick={{ fontSize: 12 }}
+                      />
+                      <Tooltip 
+                        formatter={(value) => [`${value}`, 'לקוחות']}
+                        labelFormatter={(label) => `חודש: ${label}`}
+                      />
+                      <Bar 
+                        dataKey="clients" 
+                        fill="#3b82f6" 
+                        radius={[4, 4, 0, 0]}
+                        name="לקוחות"
+                      />
+                    </RechartsBarChart>
+                  )}
+                  
+                  {chartType === 'invoiceCount' && (
+                    <RechartsBarChart
+                      data={invoiceCountData}
+                      margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis 
+                        dataKey="month" 
+                        mirror 
+                        reversed
+                        tick={{ fontSize: 12 }}
+                      />
+                      <YAxis 
+                        orientation="right"
+                        mirror
+                        axisLine={false}
+                        tickLine={false} 
+                        tick={{ fontSize: 12 }}
+                      />
+                      <Tooltip 
+                        formatter={(value, name) => [
+                          `${value}`,
+                          name === "paid" ? "שולמו" : 
+                          name === "pending" ? "בהמתנה" : "באיחור"
+                        ]}
+                        labelFormatter={(label) => `חודש: ${label}`}
+                      />
+                      <Bar 
+                        dataKey="paid" 
+                        fill="#22c55e" 
+                        radius={[4, 4, 0, 0]}
+                        name="שולמו"
+                      />
+                      <Bar 
+                        dataKey="pending" 
+                        fill="#eab308" 
+                        radius={[4, 4, 0, 0]}
+                        name="בהמתנה"
+                      />
+                      <Bar 
+                        dataKey="overdue" 
+                        fill="#ef4444" 
+                        radius={[4, 4, 0, 0]}
+                        name="באיחור"
+                      />
+                    </RechartsBarChart>
+                  )}
+                  
+                  {chartType === 'invoiceAging' && (
+                    <RechartsBarChart
+                      data={agingData}
+                      margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis 
+                        dataKey="range" 
+                        mirror 
+                        reversed
+                        tick={{ fontSize: 12 }}
+                      />
+                      <YAxis 
+                        orientation="right"
+                        mirror
+                        axisLine={false}
+                        tickLine={false} 
+                        tick={{ fontSize: 12 }}
+                        tickFormatter={(value) => `₪${value}`}
+                      />
+                      <Tooltip 
+                        formatter={(value, name) => [
+                          name === 'amount' ? `₪${value}` : value,
+                          name === 'amount' ? 'סכום' : 'מספר חשבוניות'
+                        ]}
+                        labelFormatter={(label) => `טווח גיל: ${label}`}
+                        contentStyle={{ direction: "rtl", textAlign: "right" }}
+                        itemStyle={{ textAlign: "right" }}
+                      />
+                      <Bar 
+                        dataKey="amount" 
+                        fill="#ef4444" // Using red for overdue aging
+                        radius={[4, 4, 0, 0]}
+                        name="סכום"
+                      />
+                       <Bar 
+                        dataKey="count" 
+                        fill="#eab308" // Using amber for count
+                        radius={[4, 4, 0, 0]}
+                        name="מספר חשבוניות"
+                      />
+                    </RechartsBarChart>
+                  )}
                 </ResponsiveContainer>
               </div>
             </CardContent>
@@ -244,27 +595,31 @@ export default function DashboardPage() {
               <CardTitle>לקוחות אחרונים</CardTitle>
               <Button variant="ghost" size="sm" asChild>
                 <Link href="/clients" className="text-sm">
-                  כל הלקוחות
+                  לכל הלקוחות
                   <ArrowRight className="h-4 w-4 mr-1 flip-x" />
                 </Link>
               </Button>
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                {invoices.map((invoice) => (
-                  <div key={invoice.id} className="flex items-center gap-4">
-                    <div className="h-8 w-8 rounded-full bg-sky-100 text-sky-700 flex items-center justify-center font-medium">
-                      {invoice.client.substring(0, 2)}
-                    </div>
-                    <div className="flex-1">
-                      <div className="text-sm font-medium">{invoice.client}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {openInvoices.filter(i => i.client_id === invoice.client_id).length} חשבוניות פתוחות
+                {latestClients.slice(0, 3).map((client) => (
+                  <div 
+                    key={client.id}
+                    className="flex items-center justify-between p-4 border-b last:border-b-0 hover:bg-muted/20 transition-colors cursor-pointer"
+                    onClick={() => router.push(`/clients/${client.id}`)}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary font-medium">
+                        {client.name.substring(0, 2)}
+                      </div>
+                      <div>
+                        <h3 className="font-medium">{client.name}</h3>
+                        <p className="text-sm text-muted-foreground">
+                          {client.openInvoices} חשבוניות פתוחות
+                        </p>
                       </div>
                     </div>
-                    <div className="text-sm numeric font-medium">
-                      <Money amount={invoice.amount} />
-                    </div>
+                    <div className="font-medium"><Money amount={client.amountDue} /></div>
                   </div>
                 ))}
               </div>
@@ -296,7 +651,7 @@ export default function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {invoices.map((invoice) => (
+                    {invoices.slice(0, 3).map((invoice) => (
                       <tr key={invoice.id} className="border-b">
                         <td className="py-3">
                           <Link href={`/invoices/${invoice.id}`} className="text-primary hover:underline">
@@ -335,7 +690,7 @@ export default function DashboardPage() {
                 icon={<FileText className="h-8 w-8 text-muted-foreground" />}
                 action={
                   <Button asChild>
-                    <Link href="/invoices/add-multistep">
+                    <Link href="/invoices/create">
                       <Plus className="h-4 w-4 ml-2" />
                       חשבונית חדשה
                     </Link>

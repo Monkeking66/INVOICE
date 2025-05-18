@@ -53,6 +53,14 @@ export function StepFour() {
         return
       }
       
+      console.log("Creating invoice with client data:", {
+        recipient: state.recipient,
+        recipientId: state.recipientId,
+        phone: state.phone,
+        email: state.email,
+        invoiceNumber: state.invoiceNumber
+      })
+      
       // Validate required fields before proceeding
       if (!state.issueDate) {
         dispatch({ type: 'SET_ERROR', payload: 'תאריך הנפקה הוא שדה חובה' })
@@ -66,23 +74,132 @@ export function StepFour() {
         return
       }
       
+      // Check for duplicate invoice number if an invoice number was provided
+      if (state.invoiceNumber) {
+        try {
+          const { data: existingInvoices, error: checkError } = await supabase
+            .from("invoices")
+            .select("id, number")
+            .eq("user_id", userId)
+            .eq("number", state.invoiceNumber)
+            .limit(1)
+          
+          if (checkError) {
+            console.error("Error checking for duplicate invoice:", checkError)
+          } else if (existingInvoices && existingInvoices.length > 0) {
+            // Found a duplicate invoice number
+            const confirmContinue = window.confirm(
+              `היי, שמנו לב שכבר יש לך חשבונית עם המספר "${state.invoiceNumber}" במערכת. האם תרצה להמשיך בכל מקרה?`
+            )
+            
+            if (!confirmContinue) {
+              setLoading(false)
+              return // Stop the process if the user doesn't want to continue
+            }
+          }
+        } catch (err) {
+          console.error("Error checking for duplicate invoice:", err)
+          // Continue despite the error to not block the user
+        }
+      }
+      
       let usedClientId = state.clientId
       if (!usedClientId && state.recipient.trim()) {
         try {
-          // Create new client if needed
-          const { data: newClient, error: insertError } = await supabase
-            .from("clients")
-            .insert([{ 
-              name: state.recipient.trim(), 
-              user_id: userId,
-              email: state.email || null,
-              phone: state.phone || null 
-            }])
-            .select()
-            .single()
+          // First, check if this business ID exists (if provided)
+          let existingClients = null;
           
-          if (insertError) throw insertError
-          usedClientId = newClient.id
+          if (state.recipientId && state.recipientId.trim()) {
+            console.log("Looking for client with business ID:", state.recipientId);
+            const { data: clientsByBusinessId, error: businessIdError } = await supabase
+              .from("clients")
+              .select("id, name, email, phone, business_id")
+              .eq("user_id", userId)
+              .eq("business_id", state.recipientId.trim())
+              .limit(1);
+              
+            if (businessIdError) {
+              console.error("Error searching for client by business ID:", businessIdError);
+            } else if (clientsByBusinessId && clientsByBusinessId.length > 0) {
+              existingClients = clientsByBusinessId;
+              console.log("Found client by business ID:", existingClients);
+            }
+          }
+          
+          // If no client found by business ID, check by name
+          if (!existingClients) {
+            const { data: clientsByName, error: searchError } = await supabase
+              .from("clients")
+              .select("id, name, email, phone, business_id")
+              .eq("user_id", userId)
+              .ilike("name", state.recipient.trim())
+              .limit(1);
+            
+            if (searchError) {
+              console.error("Error searching for existing clients by name:", searchError);
+            } else if (clientsByName && clientsByName.length > 0) {
+              existingClients = clientsByName;
+              console.log("Found client by name:", existingClients);
+            }
+          }
+          
+          if (existingClients && existingClients.length > 0) {
+            // Use the existing client instead of creating a new one
+            console.log("Using existing client:", existingClients[0]);
+            usedClientId = existingClients[0].id;
+            
+            // Always update contact info to ensure it's current
+            try {
+              // Try with the dedicated function first
+              const { data: rpcResult, error: rpcError } = await supabase.rpc(
+                'ensure_client_contact_info',
+                { 
+                  client_id_param: existingClients[0].id,
+                  phone_param: state.phone || null,
+                  email_param: state.email || null,
+                  business_id_param: state.recipientId || null
+                }
+              )
+              
+              if (rpcError) {
+                console.error("Error calling ensure_client_contact_info:", rpcError)
+                
+                // Fall back to direct update
+                const { error: updateError } = await supabase
+                  .from("clients")
+                  .update({ 
+                    phone: state.phone || existingClients[0].phone,
+                    email: state.email || existingClients[0].email,
+                    business_id: state.recipientId || null
+                  })
+                  .eq("id", existingClients[0].id)
+                
+                if (updateError) {
+                  console.error("Error updating client contact info:", updateError)
+                }
+              } else if (rpcResult && rpcResult.success) {
+                console.log("Client updated successfully:", rpcResult.data)
+              }
+            } catch (updateEx) {
+              console.error("Exception updating client:", updateEx)
+            }
+          } else {
+            // No existing client found, create a new one
+            const { data: newClient, error: insertError } = await supabase
+              .from("clients")
+              .insert([{ 
+                name: state.recipient.trim(), 
+                user_id: userId,
+                email: state.email || null,
+                phone: state.phone || null,
+                business_id: state.recipientId || null
+              }])
+              .select()
+              .single()
+            
+            if (insertError) throw insertError
+            usedClientId = newClient.id
+          }
         } catch (err: any) {
           dispatch({ 
             type: 'SET_ERROR', 
@@ -104,77 +221,104 @@ export function StepFour() {
       let pdfUrl = null
       if (state.pdfFile) {
         try {
-          // First get the signed URL for upload
-          const fileName = `${Date.now()}_${state.pdfFile.name}`
-          const filePath = `pdfs/${fileName}`
+          // Generate a consistent filename format with timestamp to avoid conflicts
+          const timestamp = Date.now()
+          const cleanFileName = state.pdfFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+          const fileName = `${timestamp}_${cleanFileName}`
           
-          // Check if the bucket exists and create folder if needed
-          const { data: buckets } = await supabase.storage.listBuckets()
-          const bucketExists = buckets?.some(b => b.name === 'invoices')
+          // Generate a storage path that includes the user ID for security
+          // Get the current user ID again to ensure we're using it in the path
+          const { data: currentUserData } = await supabase.auth.getUser()
+          const currentUserId = currentUserData?.user?.id
           
-          if (!bucketExists) {
-            console.warn('Invoices bucket does not exist!')
-            throw new Error('מאגר קבצים עבור חשבוניות לא קיים')
+          if (!currentUserId) {
+            throw new Error('לא ניתן לזהות את המשתמש הנוכחי')
           }
           
-          // Add more detailed error handling
-          console.log('Attempting to upload file:', fileName)
+          // Include user ID in path for RLS policies to work correctly
+          const filePath = `pdfs/${currentUserId}/${fileName}`
           
-          // Try first method
-          let uploadData
-          let uploadError
+          console.log('Preparing to upload PDF with path:', filePath)
           
-          try {
-            const result = await supabase.storage
-              .from("invoices")
-              .upload(filePath, state.pdfFile, {
-                cacheControl: '3600',
-                contentType: state.pdfFile.type || 'application/pdf',
-                upsert: false
-              })
+          // First check if the bucket exists
+          const { data: buckets, error: bucketsError } = await supabase.storage.listBuckets()
+          
+          if (bucketsError) {
+            // If we can't list buckets, it's likely a permissions issue
+            // Just continue with the upload as the bucket probably exists
+            console.warn('Error checking buckets, continuing anyway:', bucketsError)
+          } else {
+            const bucketExists = buckets?.some(b => b.name === 'invoices')
+            
+            // Create bucket if needed, but don't stop the flow if it fails
+            if (!bucketExists) {
+              console.log('Invoices bucket does not exist, attempting to create it')
               
-            uploadData = result.data
-            uploadError = result.error
-          } catch (innerError) {
-            console.error('Initial upload method failed:', innerError)
-            uploadError = innerError
+              try {
+                const { data, error: createError } = await supabase.storage.createBucket('invoices', { 
+                  public: false,
+                  fileSizeLimit: 5242880 // 5MB
+                })
+                
+                if (createError) {
+                  // Just log the error but continue with upload
+                  console.warn('Error creating bucket:', createError)
+                  console.log('Continuing with upload anyway, bucket might exist despite listBuckets result')
+                } else {
+                  console.log('Successfully created invoices bucket:', data)
+                }
+              } catch (bucketError: any) {
+                // If we can't create the bucket, we'll try using it anyway
+                // It might exist but the user might not have permission to create buckets
+                console.warn('Failed to create bucket, continuing anyway:', bucketError)
+              }
+            }
           }
           
-          // If first method fails, try alternative approach - skip file upload
+          // Try to upload the file - this will work if the bucket exists
+          // even if the user doesn't have permission to create or list buckets
+          console.log('Uploading file to path:', filePath)
+          const { data: uploadData, error: uploadError } = await supabase.storage
+            .from("invoices")
+            .upload(filePath, state.pdfFile, {
+              cacheControl: '3600',
+              contentType: state.pdfFile.type || 'application/pdf',
+              upsert: true // Use upsert to avoid conflicts
+            })
+              
           if (uploadError) {
             console.error('Upload error details:', uploadError)
-            console.log('Skipping file upload due to permission issues')
+            throw new Error(`שגיאה בהעלאת קובץ: ${uploadError.message}`)
+          }
             
-            // Instead of throwing an error, we'll just continue without the PDF
-            // but we'll log the error with more detailed information
-            console.warn('Continuing without PDF attachment due to upload error:', 
-              uploadError && typeof uploadError === 'object' && 'message' in uploadError 
-                ? uploadError.message 
-                : 'Unknown error'
-            )
-            
-            // No PDF URL will be set, and we'll continue with the invoice creation
-          } else if (uploadData) {
+          if (uploadData) {
             console.log('Upload successful:', uploadData)
             
-            // Get the public URL
-            const { data: publicUrlData } = await supabase.storage
-              .from("invoices")
-              .getPublicUrl(filePath)
-            
-            pdfUrl = publicUrlData?.publicUrl || filePath
-            console.log('File URL:', pdfUrl)
+            // Store the complete path to ensure consistency
+            pdfUrl = filePath
+            console.log('Saving PDF path:', pdfUrl)
+          } else {
+            console.warn('Upload succeeded but no data returned')
+            // Still store the path as it should be valid
+            pdfUrl = filePath
           }
           
         } catch (err: any) {
           console.error("PDF Upload Error:", err)
           
-          // Decide whether to continue with the invoice creation without the PDF
-          const continueWithoutPdf = true // Set to true to continue even if PDF upload fails
+          // Show a user-friendly error message
+          toast({
+            title: "שגיאה בהעלאת הקובץ",
+            description: err?.message || "אירעה שגיאה בהעלאת קובץ PDF",
+            variant: "destructive"
+          })
           
-          if (continueWithoutPdf) {
-            console.warn('Continuing without PDF attachment due to error:', err.message)
-          } else {
+          // Decide whether to continue with the invoice creation without the PDF
+          const continueWithoutPdf = window.confirm(
+            'לא ניתן היה להעלות את קובץ ה-PDF. האם ברצונך להמשיך ביצירת החשבונית ללא קובץ?'
+          )
+          
+          if (!continueWithoutPdf) {
             dispatch({
               type: 'SET_ERROR',
               payload: `שגיאה בהעלאת קובץ: ${err?.message || "אירעה שגיאה בלתי ידועה"}`
