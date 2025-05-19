@@ -207,7 +207,7 @@ export function StepFour() {
               
               try {
                 const { data, error: createError } = await supabase.storage.createBucket('invoices', { 
-                  public: false,
+                  public: false, // Keep bucket private for security
                   fileSizeLimit: 5242880 // 5MB
                 })
                 

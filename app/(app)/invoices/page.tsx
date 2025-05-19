@@ -11,6 +11,7 @@ import { Search, Plus, Filter, Download, Share2, Edit, Eye, Trash2 } from "lucid
 import Link from "next/link"
 import { Money } from "@/components/ui/money"
 import { supabase } from "@/lib/supabaseClient"
+import { getValidPdfUrl, extractStoragePath } from "@/lib/pdfUtils"
 import {
   Dialog,
   DialogContent,
@@ -354,59 +355,16 @@ export default function InvoicesPage() {
     try {
       console.log('Opening PDF with original path:', pdfUrl)
       
-      // Check if pdfUrl is already a full URL or just a path
-      if (pdfUrl.startsWith('http')) {
-        // Already a full URL
-        setCurrentPdfUrl(pdfUrl)
-        console.log('Using provided URL:', pdfUrl)
-      } else {
-        // It's a path - handle different path formats
-        const storagePath = pdfUrl
-        
-        console.log('Using storage path:', storagePath)
-        
-        // Get the current user for checking ownership
-        const { data: userData } = await supabase.auth.getUser()
-        const userId = userData?.user?.id
-        
-        if (!userId) {
-          throw new Error('משתמש לא מחובר')
-        }
-        
-        // Check if path contains user ID
-        const pathSegments = storagePath.split('/')
-        const isNewPathFormat = pathSegments.length >= 3 && pathSegments[0] === 'pdfs' 
-        
-        if (isNewPathFormat) {
-          // New format with user ID (pdfs/user-id/filename.pdf)
-          const pathUserId = pathSegments[1]
-          
-          // Verify that current user owns this file
-          if (pathUserId !== userId) {
-            console.error('User does not own this file:', pathUserId, userId)
-            throw new Error('אין לך הרשאה לצפות בקובץ זה')
-          }
-        }
-        
-        // Try to get the file from storage
-        const { data, error } = await supabase.storage
-          .from('invoices')
-          .getPublicUrl(storagePath) as { data: { publicUrl: string }; error: any }
-        
-        if (error) {
-          console.error('Error getting public URL:', error)
-          throw new Error(`שגיאה בקבלת קישור לקובץ: ${error.message}`)
-        }
-        
-        if (!data?.publicUrl) {
-          console.error('No public URL returned')
-          throw new Error('לא ניתן היה ליצור קישור לקובץ')
-        }
-          
-        console.log('Retrieved public URL:', data.publicUrl)
-        setCurrentPdfUrl(data.publicUrl)
+      // Import and use our utility function to get a valid URL
+      const { getValidPdfUrl } = await import('@/lib/pdfUtils')
+      const validUrl = await getValidPdfUrl(pdfUrl)
+      
+      if (!validUrl) {
+        throw new Error('לא ניתן היה לקבל קישור תקין לקובץ')
       }
       
+      console.log('Using validated PDF URL:', validUrl)
+      setCurrentPdfUrl(validUrl)
       setCurrentInvoiceNumber(invoiceNumber || `חשבונית ${invoiceId.substring(0, 8)}`)
       setIsPdfDialogOpen(true)
     } catch (error: any) {
@@ -643,19 +601,55 @@ export default function InvoicesPage() {
         throw new Error("User not authenticated")
       }
 
+      // First, fetch the PDF paths for all invoices to be deleted
+      const { data: invoicesData, error: fetchError } = await supabase
+        .from("invoices")
+        .select("id, pdf_url")
+        .in("id", itemsToDelete)
+        .eq("user_id", authData.user.id) // Security check
+      
+      if (fetchError) {
+        console.error("Error fetching invoice data for deletion:", fetchError)
+        throw fetchError
+      }
+
       // Delete each invoice one by one to handle errors better
       let successCount = 0
       let errorCount = 0
+      let pdfDeletedCount = 0
       
-      for (const invoiceId of itemsToDelete) {
+      for (const invoice of invoicesData || []) {
+        // 1. Delete the PDF file if it exists
+        if (invoice.pdf_url) {
+          try {
+            // invoice.pdf_url might be a full signed URL, or a raw path.
+            // extractStoragePath will give you the actual key under the "invoices" bucket:
+            const key = extractStoragePath(invoice.pdf_url)
+            const { error: storageError } = await supabase.storage
+              .from("invoices")
+              .remove([key])
+            
+            if (storageError) {
+              console.warn(`Failed deleting PDF ${key}:`, storageError)
+            } else {
+              console.log(`Deleted PDF ${key}`)
+              pdfDeletedCount++
+            }
+          } catch (pdfError) {
+            console.error(`Error deleting PDF for invoice ${invoice.id}:`, pdfError)
+            // Continue with deletion even if PDF removal fails
+          }
+        }
+        
+        // 2. Delete the invoice record
         const { error } = await supabase
           .from("invoices")
           .delete()
-          .eq("id", invoiceId)
+          .eq("id", invoice.id)
           .eq("user_id", authData.user.id) // Make sure user owns this invoice
         
         if (error) {
-          console.error(`Error deleting invoice ${invoiceId}:`, error)
+          console.error(`Error deleting invoice ${invoice.id}:`, error)
           errorCount++
         } else {
           successCount++
@@ -667,8 +661,8 @@ export default function InvoicesPage() {
         toast({
           title: "נמחק בהצלחה",
           description: successCount === 1 
-            ? "החשבונית נמחקה בהצלחה"
-            : `${successCount} חשבוניות נמחקו בהצלחה`,
+            ? `החשבונית נמחקה בהצלחה${pdfDeletedCount > 0 ? " (כולל קובץ PDF)" : ""}`
+            : `${successCount} חשבוניות נמחקו בהצלחה${pdfDeletedCount > 0 ? ` (כולל ${pdfDeletedCount} קבצי PDF)` : ""}`,
           variant: "default"
         })
       }
@@ -841,7 +835,16 @@ export default function InvoicesPage() {
                         </td>
                         <td className="p-2 text-center font-medium">
                           <TextWithOverflow>
-                            {invoice.client_name}
+                            {invoice.client_id ? (
+                              <Link 
+                                href={`/clients/${invoice.client_id}`}
+                                className="hover:text-primary hover:underline transition-colors"
+                              >
+                                {invoice.client_name}
+                              </Link>
+                            ) : (
+                              invoice.client_name
+                            )}
                           </TextWithOverflow>
                         </td>
                         <td className="p-2 text-center">
