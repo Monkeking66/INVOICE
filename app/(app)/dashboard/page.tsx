@@ -21,7 +21,7 @@ import {
   LineChart as RechartsLineChart,
   Line,
 } from "recharts"
-import { supabase } from "@/lib/supabaseClient"
+// Demo mode: use mock data instead of Supabase
 import { WalletIcon, ReceiptIcon, CheckCircleIcon, UsersIcon } from "lucide-react"
 import { useRouter } from "next/navigation"
 import {
@@ -30,6 +30,20 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+
+const mockInvoices = [
+  { id: '1', client_id: '1', number: 'INV-001', amount: 2500, issue_date: '2024-03-10', due_date: '2024-04-10', status: 'paid', client: 'אלפאטק בע"מ' },
+  { id: '2', client_id: '1', number: 'INV-002', amount: 5000, issue_date: '2024-03-15', due_date: '2024-04-15', status: 'open', client: 'אלפאטק בע"מ' },
+  { id: '3', client_id: '1', number: 'INV-003', amount: 1500, issue_date: '2024-02-20', due_date: '2024-03-20', status: 'overdue', client: 'אלפאטק בע"מ' },
+  { id: '4', client_id: '2', number: 'INV-004', amount: 3000, issue_date: '2024-03-01', due_date: '2024-04-01', status: 'open', client: 'גרפיקס דיזיין' },
+  { id: '5', client_id: '3', number: 'INV-005', amount: 7500, issue_date: '2024-01-25', due_date: '2024-02-25', status: 'paid', client: 'נטוורקס פתרונות' },
+];
+
+const mockClients = [
+  { id: '1', name: 'אלפאטק בע"מ' },
+  { id: '2', name: 'גרפיקס דיזיין' },
+  { id: '3', name: 'נטוורקס פתרונות' },
+];
 
 type Invoice = {
   id: string;
@@ -72,28 +86,12 @@ export default function DashboardPage() {
 
   useEffect(() => {
     const fetchData = async () => {
-      setLoading(true)
-      // Fetch invoices with client info
-      const { data: invoicesData, error: invoicesError } = await supabase
-        .from("invoices")
-        .select("id, client_id, number, amount, issue_date, due_date, status, created_at")
-        .order("created_at", { ascending: false })
-      
-      const { data: clientsData, error: clientsError } = await supabase
-        .from("clients")
-        .select("id, name, created_at")
-        .order("created_at", { ascending: false })
-      
-      if (invoicesData && clientsData) {
-        // Map client names into invoices
-        const clientMap = Object.fromEntries(clientsData.map(c => [c.id, c.name]))
-        setInvoices(invoicesData.map(inv => ({
-          ...inv,
-          client: clientMap[inv.client_id] || inv.client_id
-        })))
-        setClients(clientsData)
-      }
-      setLoading(false)
+      setLoading(true);
+      setTimeout(() => {
+        setInvoices(mockInvoices);
+        setClients(mockClients);
+        setLoading(false);
+      }, 500);
     }
     fetchData()
   }, [])
@@ -393,7 +391,9 @@ export default function DashboardPage() {
             <CardContent>
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  {chartType === 'cashFlow' && (
+                  {((): React.ReactElement => {
+                    if (chartType === 'cashFlow') {
+                      return (
                     <AreaChart
                       data={cashFlowData}
                       margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
@@ -460,9 +460,10 @@ export default function DashboardPage() {
                         name="באיחור"
                       />
                     </AreaChart>
-                  )}
-                  
-                  {chartType === 'clientCount' && (
+                      );
+                    }
+                    if (chartType === 'clientCount') {
+                      return (
                     <RechartsBarChart
                       data={clientCountData}
                       margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
@@ -492,9 +493,10 @@ export default function DashboardPage() {
                         name="לקוחות"
                       />
                     </RechartsBarChart>
-                  )}
-                  
-                  {chartType === 'invoiceCount' && (
+                      );
+                    }
+                    if (chartType === 'invoiceCount') {
+                      return (
                     <RechartsBarChart
                       data={invoiceCountData}
                       margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
@@ -540,9 +542,10 @@ export default function DashboardPage() {
                         name="באיחור"
                       />
                     </RechartsBarChart>
-                  )}
-                  
-                  {chartType === 'invoiceAging' && (
+                      );
+                    }
+                    if (chartType === 'invoiceAging') {
+                      return (
                     <RechartsBarChart
                       data={agingData}
                       margin={{ top: 10, right: 0, left: 0, bottom: 20 }}
@@ -584,7 +587,10 @@ export default function DashboardPage() {
                         name="מספר חשבוניות"
                       />
                     </RechartsBarChart>
-                  )}
+                      );
+                    }
+                    return <></>;
+                  })()}
                 </ResponsiveContainer>
               </div>
             </CardContent>

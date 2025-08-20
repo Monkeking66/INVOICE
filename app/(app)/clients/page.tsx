@@ -10,7 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Search, Plus, Filter, MoreVertical, Trash2, Edit } from "lucide-react"
 import Link from "next/link"
 import { Money } from "@/components/ui/money"
-import { supabase } from "@/lib/supabaseClient"
+// Demo mode: no backend. Use mock data.
 import { toast } from '@/hooks/use-toast'
 import {
   AlertDialog,
@@ -100,62 +100,16 @@ export default function ClientsPage() {
   // Fetch clients with useCallback
   const fetchClients = useCallback(async () => {
     setLoading(true)
-    try {
-      // Get clients data
-      const { data: clientsData, error: clientsError } = await supabase
-        .from("clients")
-        .select("id, name, email, phone, business_id, created_at")
-        .order("created_at", { ascending: false })
-      
-      if (clientsError) throw clientsError
-      
-      if (clientsData) {
-        // For each client, get invoice counts and totals
-        const clientsWithCounts = await Promise.all(
-          clientsData.map(async (client) => {
-            // Get total number of invoices
-            const { count: invoiceCount, error: countError } = await supabase
-              .from("invoices")
-              .select("id", { count: "exact", head: true })
-              .eq("client_id", client.id)
-            
-            // Get number of open invoices
-            const { count: openInvoiceCount, error: openCountError } = await supabase
-              .from("invoices")
-              .select("id", { count: "exact", head: true })
-              .eq("client_id", client.id)
-              .eq("status", "open")
-            
-            // Get total amount of all invoices
-            const { data: invoiceAmounts, error: amountError } = await supabase
-              .from("invoices")
-              .select("amount")
-              .eq("client_id", client.id)
-            
-            const totalAmount = invoiceAmounts?.reduce((sum, inv) => sum + (inv.amount || 0), 0) || 0
-            
-            return {
-              ...client,
-              invoice_count: invoiceCount || 0,
-              open_invoice_count: openInvoiceCount || 0,
-              total_amount: totalAmount
-            } as Client
-          })
-        )
-        
-        setClients(clientsWithCounts)
-        setFilteredClients(clientsWithCounts)
-      }
-    } catch (error) {
-      console.error("Error fetching clients:", error)
-      toast({
-        title: "שגיאה בטעינת נתונים",
-        description: "לא ניתן לטעון את רשימת הלקוחות",
-        variant: "destructive"
-      })
-    } finally {
+    const mock: Client[] = [
+      { id: "1", name: "אלפאטק בע\"מ", email: "contact@alpha.co.il", phone: "03-1234567", business_id: "512345678", created_at: new Date().toISOString(), invoice_count: 5, open_invoice_count: 1, total_amount: 9000 },
+      { id: "2", name: "גרפיקס דיזיין", email: "hello@graphix.co.il", phone: "052-9876543", business_id: "501112223", created_at: new Date().toISOString(), invoice_count: 3, open_invoice_count: 2, total_amount: 6500 },
+      { id: "3", name: "נטוורקס פתרונות", email: "info@networks.co.il", phone: "09-8765432", business_id: "509998887", created_at: new Date().toISOString(), invoice_count: 2, open_invoice_count: 0, total_amount: 7500 },
+    ]
+    setTimeout(() => {
+      setClients(mock)
+      setFilteredClients(mock)
       setLoading(false)
-    }
+    }, 300)
   }, [])
   
   useEffect(() => {
@@ -210,84 +164,11 @@ export default function ClientsPage() {
   // Delete client(s) function
   const deleteClients = async () => {
     if (!itemsToDelete.length) return
-    
     setIsSubmitting(true)
-    try {
-      // Use auth to ensure we have current user
-      const { data: authData } = await supabase.auth.getUser()
-      if (!authData?.user?.id) {
-        throw new Error("User not authenticated")
-      }
-
-      // Delete each client one by one to handle errors better
-      let successCount = 0
-      let errorCount = 0
-      let invoiceConstraintErrors = 0
-      
-      for (const clientId of itemsToDelete) {
-        const { error } = await supabase
-          .from("clients")
-          .delete()
-          .eq("id", clientId)
-          .eq("user_id", authData.user.id) // Make sure user owns this client
-        
-        if (error) {
-          console.error(`Error deleting client ${clientId}:`, error)
-          // Check if error is due to foreign key constraint
-          if (error.message && error.message.includes('violates foreign key constraint')) {
-            invoiceConstraintErrors++
-          } else {
-            errorCount++
-          }
-        } else {
-          successCount++
-        }
-      }
-      
-      // Success message based on results
-      if (successCount > 0) {
-        toast({
-          title: "נמחק בהצלחה",
-          description: successCount === 1 
-            ? "הלקוח נמחק בהצלחה"
-            : `${successCount} לקוחות נמחקו בהצלחה`,
-          variant: "default"
-        })
-      }
-      
-      if (invoiceConstraintErrors > 0) {
-        toast({
-          title: "לא ניתן למחוק",
-          description: `${invoiceConstraintErrors} לקוחות לא ניתן למחוק כי קיימות חשבוניות המקושרות אליהם`,
-          variant: "destructive"
-        })
-      }
-      
-      if (errorCount > 0) {
-        toast({
-          title: "שגיאה במחיקה",
-          description: `לא ניתן היה למחוק ${errorCount} לקוחות`,
-          variant: "destructive"
-        })
-      }
-      
-      // Clear selection
-      setSelectedClients([])
-      
-      // Refresh the list
-      fetchClients()
-    } catch (error) {
-      console.error("Error deleting clients:", error)
-      toast({
-        title: "שגיאה במחיקה",
-        description: "אירעה שגיאה במחיקת הלקוחות",
-        variant: "destructive"
-      })
-    } finally {
-      setIsSubmitting(false)
-      setShowDeleteConfirm(false)
-      setItemsToDelete([])
-    }
+    toast({ title: "מחיקה לא זמינה בדמו" })
+    setIsSubmitting(false)
+    setShowDeleteConfirm(false)
+    setItemsToDelete([])
   }
   
   // Show delete confirmation dialog
@@ -328,45 +209,9 @@ export default function ClientsPage() {
       setIsSubmitting(true)
       console.log('Updating phone for client:', clientId, 'to:', editingPhone.value)
       
-      // Get current user
-      const { data: authData } = await supabase.auth.getUser()
-      if (!authData?.user?.id) {
-        throw new Error("User not authenticated")
-      }
-      
-      // Use direct update
-      const { data: updateData, error: updateError } = await supabase
-        .from("clients")
-        .update({ 
-          phone: editingPhone.value || null,
-          updated_at: new Date().toISOString() 
-        })
-        .eq("id", clientId)
-        .eq("user_id", authData.user.id)
-        .select("id");
-      
-      if (updateError) {
-        console.error('Error updating phone:', updateError)
-        throw updateError
-      }
-      
-      toast({
-        title: "מספר טלפון עודכן",
-        description: "מספר הטלפון עודכן בהצלחה"
-      })
-      
-      // Update local state
-      setClients(prev => prev.map(client => 
-        client.id === clientId 
-          ? { ...client, phone: editingPhone.value || null } 
-          : client
-      ))
-      
+      toast({ title: "עריכה לא זמינה בדמו" })
       setEditingPhone(null)
       setHasUnsavedChanges(false)
-      
-      // Refresh clients
-      await fetchClients()
     } catch (error) {
       console.error('Error updating phone:', error)
       toast({
@@ -386,45 +231,9 @@ export default function ClientsPage() {
       setIsSubmitting(true)
       console.log('Updating email for client:', clientId, 'to:', editingEmail.value)
       
-      // Get current user
-      const { data: authData } = await supabase.auth.getUser()
-      if (!authData?.user?.id) {
-        throw new Error("User not authenticated")
-      }
-      
-      // Use direct update
-      const { data: updateData, error: updateError } = await supabase
-        .from("clients")
-        .update({ 
-          email: editingEmail.value || null,
-          updated_at: new Date().toISOString() 
-        })
-        .eq("id", clientId)
-        .eq("user_id", authData.user.id)
-        .select("id");
-      
-      if (updateError) {
-        console.error('Error updating email:', updateError)
-        throw updateError
-      }
-      
-      toast({
-        title: "כתובת אימייל עודכנה",
-        description: "כתובת האימייל עודכנה בהצלחה"
-      })
-      
-      // Update local state
-      setClients(prev => prev.map(client => 
-        client.id === clientId 
-          ? { ...client, email: editingEmail.value || null } 
-          : client
-      ))
-      
+      toast({ title: "עריכה לא זמינה בדמו" })
       setEditingEmail(null)
       setHasUnsavedChanges(false)
-      
-      // Refresh clients
-      await fetchClients()
     } catch (error) {
       console.error('Error updating email:', error)
       toast({

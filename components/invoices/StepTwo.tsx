@@ -7,7 +7,7 @@ import { useInvoiceCreation } from './InvoiceCreationContext'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Calendar } from '@/components/ui/calendar-rac'
 import { CalendarIcon } from 'lucide-react'
-import { supabase } from '@/lib/supabaseClient'
+// Demo: remove backend calls
 import { DateValue } from 'react-aria-components'
 import { toast } from '@/hooks/use-toast'
 import {
@@ -45,9 +45,10 @@ export function StepTwo() {
   
   // Fetch clients on mount
   useEffect(() => {
-    supabase.from("clients").select("id, name, phone, email, business_id").then(({ data }) => {
-      if (data) setClients(data)
-    })
+    setClients([
+      { id: '1', name: 'אלפאטק בע"מ', phone: '03-1234567', email: 'contact@alpha.co.il', business_id: '512345678' },
+      { id: '2', name: 'גרפיקס דיזיין', phone: '052-9876543', email: 'hello@graphix.co.il', business_id: '501112223' },
+    ])
   }, [])
   
   // Add useEffect to watch for changes to recipientId
@@ -110,20 +111,12 @@ export function StepTwo() {
     if (state.invoiceNumber) {
       try {
         // Get current user
-        const { data: userData } = await supabase.auth.getUser()
-        const userId = userData?.user?.id
+        const userId = null
         
         if (userId) {
-          const { data: existingInvoices, error: checkError } = await supabase
-            .from("invoices")
-            .select("id, number")
-            .eq("user_id", userId)
-            .eq("number", state.invoiceNumber)
-            .limit(1)
-          
-          if (checkError) {
-            console.error("Error checking for duplicate invoice:", checkError)
-          } else if (existingInvoices && existingInvoices.length > 0) {
+          const existingInvoices: any[] = []
+          const checkError = null as any
+          if (existingInvoices && existingInvoices.length > 0) {
             // Found a duplicate invoice number - show dialog instead of toast
             setDuplicateInvoiceNumber(state.invoiceNumber);
             setShowDuplicateAlert(true);
@@ -201,11 +194,8 @@ export function StepTwo() {
     try {
       console.log("Looking for client with business ID:", businessId);
       
-      const { data, error } = await supabase
-        .from("clients")
-        .select("id, name, phone, email, business_id")
-        .eq("business_id", businessId)
-        .limit(1);
+      const data = clients.filter((c:any) => c.business_id === businessId).slice(0,1)
+      const error = null as any
       
       if (error) {
         console.error("Error finding client by business ID:", error);

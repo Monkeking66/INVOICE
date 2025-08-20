@@ -40,11 +40,8 @@ export function StepOne() {
           throw new Error('לא ניתן היה לחלץ טקסט מקובץ ה-PDF')
         }
       } else if (file.type === 'image/png' || file.type === 'image/jpeg') {
-        console.log('===> Image file detected, importing tesseract.js...')
-        const Tesseract = await import('tesseract.js')
-        const { data: { text } } = await Tesseract.recognize(file, 'heb+eng')
-        extractedText = text
-        console.log('===> Extracted text from image:', extractedText)
+        console.log('===> Image file detected, OCR disabled in demo. Skipping.')
+        extractedText = ''
       } else {
         throw new Error('סוג קובץ לא נתמך: ' + file.type)
       }

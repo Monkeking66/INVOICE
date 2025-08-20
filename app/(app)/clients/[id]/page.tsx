@@ -18,10 +18,10 @@ import {
   Banknote,
   Eye,
 } from "lucide-react";
-import { supabase } from "@/lib/supabaseClient";
+// Demo mode: no backend
 import { toast } from "@/hooks/use-toast";
 import { Money } from "@/components/ui/money";
-import { getValidPdfUrl, extractStoragePath } from "@/lib/pdfUtils";
+// PDF utils disabled in demo
 import {
   AlertDialog,
   AlertDialogAction,
@@ -112,25 +112,17 @@ export default function ClientDetailPage() {
     (async () => {
       setLoading(true);
       try {
-        const { data: c, error: ce } = await supabase
-          .from("clients")
-          .select("*")
-          .eq("id", clientId)
-          .single();
-        if (ce) throw ce;
+        // Demo data instead of fetching
+        const c = { id: clientId, name: "לקוח דמו", email: "demo@example.com", phone: "050-0000000", business_id: "500000000", created_at: new Date().toISOString() } as any;
         setClient(c);
-        const { data: invs, error: ie } = await supabase
-          .from("invoices")
-          .select(
-            "id, number, amount, issue_date, due_date, status, pdf_url, created_at"
-          )
-          .eq("client_id", clientId)
-          .order("issue_date", { ascending: false });
-        if (ie) throw ie;
-        setInvoices(invs || []);
-        const open = invs?.filter((i) => i.status === "open").length || 0;
-        const overdue = invs?.filter((i) => i.status === "overdue").length || 0;
-        const total = invs?.reduce((sum, i) => sum + i.amount, 0) || 0;
+        const invs: { id: string; number: string; amount: number; issue_date: string; due_date: string; status: string; pdf_url: string | null; created_at: string }[] = [
+          { id: 'i1', number: 'INV-010', amount: 1200, issue_date: '2024-02-01', due_date: '2024-03-01', status: 'open', pdf_url: null, created_at: '2024-02-01' },
+          { id: 'i2', number: 'INV-011', amount: 2200, issue_date: '2024-01-10', due_date: '2024-02-10', status: 'overdue', pdf_url: null, created_at: '2024-01-10' },
+        ];
+        setInvoices(invs);
+        const open = invs.filter((inv) => inv.status === "open").length || 0;
+        const overdue = invs.filter((inv) => inv.status === "overdue").length || 0;
+        const total = invs.reduce((sum: number, inv) => sum + inv.amount, 0) || 0;
         setStats({
           totalInvoices: invs?.length || 0,
           openInvoices: open,
@@ -165,20 +157,7 @@ export default function ClientDetailPage() {
       });
       return;
     }
-    try {
-      const valid = await getValidPdfUrl(pdfUrl);
-      if (!valid) throw new Error("Invalid URL");
-      setCurrentPdfUrl(valid);
-      setCurrentInvoiceNumber(invoiceNumber);
-      setIsPdfDialogOpen(true);
-    } catch (e: any) {
-      console.error(e);
-      toast({
-        title: "שגיאה",
-        description: e.message || "שגיאה לא ידועה",
-        variant: "destructive",
-      });
-    }
+    toast({ title: "תצוגת PDF אינה זמינה בדמו" });
   };
 
   // Select invoices
@@ -199,75 +178,10 @@ export default function ClientDetailPage() {
   const deleteInvoices = async () => {
     if (!itemsToDelete.length) return;
     setIsSubmitting(true);
-    try {
-      const { data: auth } = await supabase.auth.getUser();
-      if (!auth?.user?.id) throw new Error("Not authenticated");
-
-      const { data: invs, error: fe } = await supabase
-        .from("invoices")
-        .select("id, pdf_url")
-        .in("id", itemsToDelete)
-        .eq("user_id", auth.user.id);
-      if (fe) throw fe;
-
-      let success = 0,
-        errors = 0,
-        pdfDel = 0;
-      for (const inv of invs || []) {
-        if (inv.pdf_url) {
-          try {
-            const key = extractStoragePath(inv.pdf_url);
-            const { error: re } = await supabase
-              .storage.from("invoices")
-              .remove([key]);
-            if (!re) pdfDel++;
-          } catch {}
-        }
-        const { error: de } = await supabase
-          .from("invoices")
-          .delete()
-          .eq("id", inv.id)
-          .eq("user_id", auth.user.id);
-        de ? errors++ : success++;
-      }
-
-      if (success)
-        toast({
-          title: "נמחק בהצלחה",
-          description: `${success} חשבוניות נמחקו${pdfDel ? `, כולל ${pdfDel} PDF` : ""}`,
-        });
-      if (errors)
-        toast({
-          title: "שגיאה במחיקה",
-          description: `${errors} נכשלו`,
-          variant: "destructive",
-        });
-
-      // Refresh
-      const clientId = params!.id!;
-      await Promise.all([
-        supabase.auth.getUser(), // re-auth if needed
-        supabase
-          .from("invoices")
-          .select("*")
-          .eq("client_id", clientId)
-          .order("issue_date", { ascending: false }),
-      ]).then(([, invs2]) => {
-        setInvoices(invs2.data || []);
-      });
-      setSelectedInvoices([]);
-    } catch (e) {
-      console.error(e);
-      toast({
-        title: "שגיאה במחיקה",
-        description: "מחיקה נכשלה",
-        variant: "destructive",
-      });
-    } finally {
-      setIsSubmitting(false);
-      setShowDeleteConfirm(false);
-      setItemsToDelete([]);
-    }
+    toast({ title: "מחיקה לא זמינה בדמו" });
+    setIsSubmitting(false);
+    setShowDeleteConfirm(false);
+    setItemsToDelete([]);
   };
 
   // Delete client
@@ -283,18 +197,7 @@ export default function ClientDetailPage() {
         });
         return;
       }
-      const { data: auth } = await supabase.auth.getUser();
-      if (!auth?.user?.id) throw new Error("Not auth");
-
-      const { error } = await supabase
-        .from("clients")
-        .delete()
-        .eq("id", client.id)
-        .eq("user_id", auth.user.id);
-      if (error) throw error;
-
-      toast({ title: "לקוח נמחק", description: "הלקוח נמחק בהצלחה" });
-      router.push("/clients");
+      toast({ title: "מחיקה לא זמינה בדמו" });
     } catch (e) {
       console.error(e);
       toast({
@@ -684,13 +587,20 @@ export default function ClientDetailPage() {
                 <AlertDialogFooter className="flex-row-reverse gap-2">
                   <AlertDialogCancel>ביטול</AlertDialogCancel>
                   <AlertDialogAction
+                    asChild
                     className="bg-destructive text-destructive-foreground"
-                    onClick={
-                      itemsToDelete.length ? deleteInvoices : handleDeleteClient
-                    }
-                    isLoading={isSubmitting}
                   >
-                    כן, מחיקה
+                    <Button
+                      variant="destructive"
+                      onClick={
+                        itemsToDelete.length
+                          ? deleteInvoices
+                          : handleDeleteClient
+                      }
+                      isLoading={isSubmitting}
+                    >
+                      כן, מחיקה
+                    </Button>
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>

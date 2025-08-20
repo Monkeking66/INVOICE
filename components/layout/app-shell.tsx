@@ -40,11 +40,7 @@ const sidebarItems: SidebarItem[] = [
     href: "/invoices",
     icon: <FileText className="h-5 w-5" />,
   },
-  {
-    title: "היסטוריית מיילים",
-    href: "/email-logs",
-    icon: <Mail className="h-5 w-5" />,
-  },
+  // Email logs removed in demo
   {
     title: "הגדרות",
     href: "/settings",
@@ -64,6 +60,10 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const handleLogout = () => {
+    // Demo: no real logout
+    alert('התנתקת (דמו)')
+  }
   
   return (
     <div className="min-h-screen flex flex-col">
@@ -111,7 +111,7 @@ export function AppShell({ children }: AppShellProps) {
           </nav>
           
           <div>
-            <button className="flex w-full items-center gap-3 px-3 py-2 rounded-xl text-muted-foreground hover:bg-muted transition-colors">
+            <button onClick={handleLogout} className="flex w-full items-center gap-3 px-3 py-2 rounded-xl text-muted-foreground hover:bg-muted transition-colors">
               <LogOut className="h-5 w-5" />
               <span>התנתק</span>
             </button>
@@ -170,7 +170,7 @@ export function AppShell({ children }: AppShellProps) {
                 </nav>
                 
                 <div>
-                  <button className="flex w-full items-center gap-3 px-3 py-2 rounded-xl text-muted-foreground hover:bg-muted transition-colors">
+                  <button onClick={handleLogout} className="flex w-full items-center gap-3 px-3 py-2 rounded-xl text-muted-foreground hover:bg-muted transition-colors">
                     <LogOut className="h-5 w-5" />
                     <span>התנתק</span>
                   </button>

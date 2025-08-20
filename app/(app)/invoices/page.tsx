@@ -10,8 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Search, Plus, Filter, Download, Share2, Edit, Eye, Trash2 } from "lucide-react"
 import Link from "next/link"
 import { Money } from "@/components/ui/money"
-import { supabase } from "@/lib/supabaseClient"
-import { getValidPdfUrl, extractStoragePath } from "@/lib/pdfUtils"
+// Demo mode: remove Supabase fetching
 import {
   Dialog,
   DialogContent,
@@ -122,62 +121,18 @@ export default function InvoicesPage() {
   // Memoize the fetchInvoices function to prevent it from changing on every render
   const fetchInvoices = useCallback(async () => {
     if (!isInitialMount.current) return
-    
     setLoading(true)
-    try {
-      const { data, error } = await supabase
-        .from("invoices")
-        .select(`
-          id, 
-          number, 
-          amount, 
-          issue_date, 
-          due_date, 
-          status,
-          pdf_url,
-          clients (
-            id,
-            name,
-            phone,
-            email
-          )
-        `)
-        .order("created_at", { ascending: false })
-
-      if (error) {
-        throw error
-      }
-
-      if (data) {
-        // Transform the data to a flatter structure
-        const transformedData = data.map((invoice: any) => ({
-          id: invoice.id,
-          number: invoice.number,
-          amount: invoice.amount,
-          issue_date: invoice.issue_date,
-          due_date: invoice.due_date,
-          status: invoice.status,
-          pdf_url: invoice.pdf_url,
-          client_name: invoice.clients ? invoice.clients.name : 'לא מוגדר',
-          client_phone: invoice.clients && invoice.clients.phone ? invoice.clients.phone : '—',
-          client_email: invoice.clients && invoice.clients.email ? invoice.clients.email : '—',
-          client_id: invoice.clients ? invoice.clients.id : null
-        } as InvoiceDisplay))
-        setInvoices(transformedData)
-        setFilteredInvoices(transformedData)
-      }
-      isInitialMount.current = false
-    } catch (error) {
-      toast({
-        title: "שגיאה בטעינת נתונים",
-        description: "לא ניתן לטעון את רשימת החשבוניות",
-        variant: "destructive"
-      })
-      console.error("Error fetching invoices:", error)
-      isInitialMount.current = false
-    } finally {
+    const mock: InvoiceDisplay[] = [
+      { id: '1', number: 'INV-001', amount: 2500, issue_date: '2024-03-10', due_date: '2024-04-10', status: 'paid', pdf_url: null, client_name: 'אלפאטק בע"מ', client_phone: '03-1234567', client_email: 'contact@alpha.co.il', client_id: '1' },
+      { id: '2', number: 'INV-002', amount: 5000, issue_date: '2024-03-15', due_date: '2024-04-15', status: 'open', pdf_url: null, client_name: 'גרפיקס דיזיין', client_phone: '052-9876543', client_email: 'hello@graphix.co.il', client_id: '2' },
+      { id: '3', number: 'INV-003', amount: 1500, issue_date: '2024-02-20', due_date: '2024-03-20', status: 'overdue', pdf_url: null, client_name: 'נטוורקס פתרונות', client_phone: '09-8765432', client_email: 'info@networks.co.il', client_id: '3' },
+    ]
+    setTimeout(() => {
+      setInvoices(mock)
+      setFilteredInvoices(mock)
       setLoading(false)
-    }
+      isInitialMount.current = false
+    }, 300)
   }, [])
   
   // Debounce search input
@@ -222,58 +177,9 @@ export default function InvoicesPage() {
   // Use a separate function for manual refreshes
   const refreshInvoices = async () => {
     setLoading(true)
-    try {
-      const { data, error } = await supabase
-        .from("invoices")
-        .select(`
-          id, 
-          number, 
-          amount, 
-          issue_date, 
-          due_date, 
-          status,
-          pdf_url,
-          clients (
-            id,
-            name,
-            phone,
-            email
-          )
-        `)
-        .order("created_at", { ascending: false })
-
-      if (error) {
-        throw error
-      }
-
-      if (data) {
-        // Transform the data to a flatter structure
-        const transformedData = data.map((invoice: any) => ({
-          id: invoice.id,
-          number: invoice.number,
-          amount: invoice.amount,
-          issue_date: invoice.issue_date,
-          due_date: invoice.due_date,
-          status: invoice.status,
-          pdf_url: invoice.pdf_url,
-          client_name: invoice.clients ? invoice.clients.name : 'לא מוגדר',
-          client_phone: invoice.clients && invoice.clients.phone ? invoice.clients.phone : '—',
-          client_email: invoice.clients && invoice.clients.email ? invoice.clients.email : '—',
-          client_id: invoice.clients ? invoice.clients.id : null
-        } as InvoiceDisplay))
-        setInvoices(transformedData)
-        setFilteredInvoices(transformedData)
-      }
-    } catch (error) {
-      toast({
-        title: "שגיאה בטעינת נתונים",
-        description: "לא ניתן לטעון את רשימת החשבוניות",
-        variant: "destructive"
-      })
-      console.error("Error refreshing invoices:", error)
-    } finally {
+    setTimeout(() => {
       setLoading(false)
-    }
+    }, 200)
   }
   
   // Initial data loading
@@ -342,39 +248,8 @@ export default function InvoicesPage() {
   };
   
   // Function to open PDF view dialog
-  const openPdfDialog = async (invoiceId: string, pdfUrl: string | null, invoiceNumber: string) => {
-    if (!pdfUrl) {
-      toast({
-        title: "אין קובץ PDF",
-        description: "לא נמצא קובץ PDF מצורף לחשבונית זו",
-        variant: "destructive"
-      })
-      return
-    }
-    
-    try {
-      console.log('Opening PDF with original path:', pdfUrl)
-      
-      // Import and use our utility function to get a valid URL
-      const { getValidPdfUrl } = await import('@/lib/pdfUtils')
-      const validUrl = await getValidPdfUrl(pdfUrl)
-      
-      if (!validUrl) {
-        throw new Error('לא ניתן היה לקבל קישור תקין לקובץ')
-      }
-      
-      console.log('Using validated PDF URL:', validUrl)
-      setCurrentPdfUrl(validUrl)
-      setCurrentInvoiceNumber(invoiceNumber || `חשבונית ${invoiceId.substring(0, 8)}`)
-      setIsPdfDialogOpen(true)
-    } catch (error: any) {
-      console.error('Error fetching PDF URL:', error)
-      toast({
-        title: "שגיאה",
-        description: `אירעה שגיאה בטעינת קובץ ה-PDF: ${error.message || 'שגיאה לא ידועה'}`,
-        variant: "destructive"
-      })
-    }
+  const openPdfDialog = async (_invoiceId: string, _pdfUrl: string | null, _invoiceNumber: string) => {
+    toast({ title: "תצוגת PDF אינה זמינה בדמו" })
   }
   
   // Function to download PDF
@@ -452,52 +327,16 @@ export default function InvoicesPage() {
     }
   }
   
-  const savePhoneEdit = async (invoiceId: string, clientId: string | null) => {
+  const savePhoneEdit = async (_invoiceId: string, clientId: string | null) => {
     if (!editingPhone || !clientId) return
     
     try {
       setIsSubmitting(true)
       console.log('Updating phone for client:', clientId, 'to:', editingPhone.value)
       
-      // Get current user
-      const { data: authData } = await supabase.auth.getUser()
-      if (!authData?.user?.id) {
-        throw new Error("User not authenticated")
-      }
-      
-      // Use direct update for simplicity and to avoid function overloading
-      const { data: updateData, error: updateError } = await supabase
-        .from("clients")
-        .update({ 
-          phone: editingPhone.value || null,
-          updated_at: new Date().toISOString() 
-        })
-        .eq("id", clientId)
-        .eq("user_id", authData.user.id)
-        .select("id");
-      
-      if (updateError) {
-        console.error('Error updating phone:', updateError)
-        throw updateError
-      }
-      
-      toast({
-        title: "מספר טלפון עודכן",
-        description: "מספר הטלפון עודכן בהצלחה"
-      })
-      
-      // Update local state for all invoices with this client ID
-      setInvoices(prev => prev.map(invoice => 
-        invoice.client_id === clientId 
-          ? { ...invoice, client_phone: editingPhone.value || '—' } 
-          : invoice
-      ))
-      
+      toast({ title: "עריכה לא זמינה בדמו" })
       setEditingPhone(null)
       setHasUnsavedChanges(false)
-      
-      // Refresh invoices to ensure data consistency
-      await refreshInvoices()
     } catch (error) {
       console.error('Error updating phone:', error)
       toast({
@@ -510,52 +349,16 @@ export default function InvoicesPage() {
     }
   }
   
-  const saveEmailEdit = async (invoiceId: string, clientId: string | null) => {
+  const saveEmailEdit = async (_invoiceId: string, clientId: string | null) => {
     if (!editingEmail || !clientId) return
     
     try {
       setIsSubmitting(true)
       console.log('Updating email for client:', clientId, 'to:', editingEmail.value)
       
-      // Get current user
-      const { data: authData } = await supabase.auth.getUser()
-      if (!authData?.user?.id) {
-        throw new Error("User not authenticated")
-      }
-      
-      // Use direct update for simplicity and to avoid function overloading
-      const { data: updateData, error: updateError } = await supabase
-        .from("clients")
-        .update({ 
-          email: editingEmail.value || null,
-          updated_at: new Date().toISOString() 
-        })
-        .eq("id", clientId)
-        .eq("user_id", authData.user.id)
-        .select("id");
-      
-      if (updateError) {
-        console.error('Error updating email:', updateError)
-        throw updateError
-      }
-      
-      toast({
-        title: "כתובת אימייל עודכנה",
-        description: "כתובת האימייל עודכנה בהצלחה"
-      })
-      
-      // Update local state for all invoices with this client ID
-      setInvoices(prev => prev.map(invoice => 
-        invoice.client_id === clientId 
-          ? { ...invoice, client_email: editingEmail.value || '—' } 
-          : invoice
-      ))
-      
+      toast({ title: "עריכה לא זמינה בדמו" })
       setEditingEmail(null)
       setHasUnsavedChanges(false)
-      
-      // Refresh invoices to ensure data consistency
-      await refreshInvoices()
     } catch (error) {
       console.error('Error updating email:', error)
       toast({
@@ -594,104 +397,10 @@ export default function InvoicesPage() {
     if (!itemsToDelete.length) return
     
     setIsSubmitting(true)
-    try {
-      // Use auth to ensure we have current user
-      const { data: authData } = await supabase.auth.getUser()
-      if (!authData?.user?.id) {
-        throw new Error("User not authenticated")
-      }
-
-      // First, fetch the PDF paths for all invoices to be deleted
-      const { data: invoicesData, error: fetchError } = await supabase
-        .from("invoices")
-        .select("id, pdf_url")
-        .in("id", itemsToDelete)
-        .eq("user_id", authData.user.id) // Security check
-      
-      if (fetchError) {
-        console.error("Error fetching invoice data for deletion:", fetchError)
-        throw fetchError
-      }
-
-      // Delete each invoice one by one to handle errors better
-      let successCount = 0
-      let errorCount = 0
-      let pdfDeletedCount = 0
-      
-      for (const invoice of invoicesData || []) {
-        // 1. Delete the PDF file if it exists
-        if (invoice.pdf_url) {
-          try {
-            // invoice.pdf_url might be a full signed URL, or a raw path.
-            // extractStoragePath will give you the actual key under the "invoices" bucket:
-            const key = extractStoragePath(invoice.pdf_url)
-            const { error: storageError } = await supabase.storage
-              .from("invoices")
-              .remove([key])
-            
-            if (storageError) {
-              console.warn(`Failed deleting PDF ${key}:`, storageError)
-            } else {
-              console.log(`Deleted PDF ${key}`)
-              pdfDeletedCount++
-            }
-          } catch (pdfError) {
-            console.error(`Error deleting PDF for invoice ${invoice.id}:`, pdfError)
-            // Continue with deletion even if PDF removal fails
-          }
-        }
-        
-        // 2. Delete the invoice record
-        const { error } = await supabase
-          .from("invoices")
-          .delete()
-          .eq("id", invoice.id)
-          .eq("user_id", authData.user.id) // Make sure user owns this invoice
-        
-        if (error) {
-          console.error(`Error deleting invoice ${invoice.id}:`, error)
-          errorCount++
-        } else {
-          successCount++
-        }
-      }
-      
-      // Success message based on results
-      if (successCount > 0) {
-        toast({
-          title: "נמחק בהצלחה",
-          description: successCount === 1 
-            ? `החשבונית נמחקה בהצלחה${pdfDeletedCount > 0 ? " (כולל קובץ PDF)" : ""}`
-            : `${successCount} חשבוניות נמחקו בהצלחה${pdfDeletedCount > 0 ? ` (כולל ${pdfDeletedCount} קבצי PDF)` : ""}`,
-          variant: "default"
-        })
-      }
-      
-      if (errorCount > 0) {
-        toast({
-          title: "שגיאה במחיקה",
-          description: `לא ניתן היה למחוק ${errorCount} חשבוניות`,
-          variant: "destructive"
-        })
-      }
-      
-      // Clear selection
-      setSelectedInvoices([])
-      
-      // Refresh the list
-      await refreshInvoices()
-    } catch (error) {
-      console.error("Error deleting invoices:", error)
-      toast({
-        title: "שגיאה במחיקה",
-        description: "אירעה שגיאה במחיקת החשבוניות",
-        variant: "destructive"
-      })
-    } finally {
-      setIsSubmitting(false)
-      setShowDeleteConfirm(false)
-      setItemsToDelete([])
-    }
+    toast({ title: "מחיקה לא זמינה בדמו" })
+    setIsSubmitting(false)
+    setShowDeleteConfirm(false)
+    setItemsToDelete([])
   }
   
   // Show delete confirmation dialog

@@ -1,6 +1,6 @@
 // src/lib/supabaseStorage.ts
 
-import { supabase } from "@/lib/supabaseClient";
+// Demo: supabase storage disabled
 
 /**
  * Returns a valid signed URL (expires in 1h) for a PDF stored in Supabase.
@@ -27,16 +27,7 @@ export async function getValidPdfUrl(
     ? normalized
     : `pdfs/${normalized}`;
 
-  const { data, error } = await supabase.storage
-    .from("invoices")
-    .createSignedUrl(bucketPath, 3600);
-
-  if (error) {
-    console.error("[getValidPdfUrl] failed:", error.message);
-    return null;
-  }
-
-  return data?.signedUrl ?? null;
+  return null;
 }
 
 /**

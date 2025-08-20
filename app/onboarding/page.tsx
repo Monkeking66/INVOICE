@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ArrowRight, Building2, Palette, Bell, Upload, Check, RefreshCw, ArrowLeft } from "lucide-react"
-import { supabase } from "@/lib/supabaseClient"
+// Demo mode: no auth / backend
 
 export default function OnboardingPage() {
   const router = useRouter()
@@ -36,24 +36,8 @@ export default function OnboardingPage() {
 
   // Check if user is authenticated and email is verified
   useEffect(() => {
-    const checkAuth = async () => {
-      const { data: { session } } = await supabase.auth.getSession()
-      
-      if (!session) {
-        router.push("/auth/login")
-        return
-      }
-      
-      if (!session.user.email_confirmed_at) {
-        router.push("/auth/verify-email")
-        return
-      }
-      
-      setIsEmailVerified(true)
-    }
-    
-    checkAuth()
-  }, [router])
+    setIsEmailVerified(true)
+  }, [])
 
   const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -71,49 +55,11 @@ export default function OnboardingPage() {
     setIsLoading(true)
     setError("")
     
-    try {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error("לא נמצא משתמש מחובר")
-      
-      // Upload logo if exists
-      let logoUrl = ""
-      if (logo) {
-        const { data, error: uploadError } = await supabase.storage
-          .from("users")
-          .upload(`${user.id}/logo`, logo)
-          
-        if (uploadError) throw uploadError
-        
-        const { data: { publicUrl } } = supabase.storage
-          .from("users")
-          .getPublicUrl(`${user.id}/logo`)
-          
-        logoUrl = publicUrl
-      }
-      
-      // Update user profile
-      const { error: updateError } = await supabase
-      .from("users")
-        .update({
-        business_name: businessName,
-          business_address: businessAddress,
-        business_phone: businessPhone,
-          primary_color: primaryColor,
-          logo_url: logoUrl || null,
-          reminder_days: parseInt(reminderDays),
-          reminder_message: reminderMessage || null,
-          onboarding_completed: true,
-        })
-        .eq("id", user.id)
-      
-      if (updateError) throw updateError
-      
-      router.push("/dashboard")
-    } catch (err: any) {
-      setError(err.message)
-    } finally {
+    setIsLoading(true)
+    setTimeout(() => {
       setIsLoading(false)
-    }
+      router.push("/dashboard")
+    }, 400)
   }
 
   const isStepComplete = (step: string) => {

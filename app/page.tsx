@@ -44,35 +44,16 @@ export default function Home() {
           </motion.div>
           
           <div className="space-y-4">
-            <Link href="/auth/login" className="block">
+            <Link href="/dashboard" className="block">
               <Button 
                 className="w-full text-base py-6 shadow-lg shadow-primary/10 hover:shadow-primary/20 transition-all duration-300"
                 size="lg"
-                onMouseEnter={() => setHoveredButton("login")}
+                onMouseEnter={() => setHoveredButton("go")}
                 onMouseLeave={() => setHoveredButton(null)}
               >
-                כניסה למערכת
+                המשך לדשבורד (דמו)
                 <motion.div 
-                  animate={{ x: hoveredButton === "login" ? 0 : 10, opacity: hoveredButton === "login" ? 1 : 0 }}
-                  transition={{ duration: 0.2 }}
-                    className="mr-2"
-                  >
-                  <ArrowLeft className="h-5 w-5" />
-                </motion.div>
-              </Button>
-            </Link>
-            
-            <Link href="/auth/signup" className="block">
-              <Button 
-                variant="outline" 
-                className="w-full text-base py-6 hover:bg-primary/5 transition-all duration-300"
-                size="lg"
-                onMouseEnter={() => setHoveredButton("signup")}
-                onMouseLeave={() => setHoveredButton(null)}
-              >
-                הרשמה
-                <motion.div 
-                  animate={{ x: hoveredButton === "signup" ? 0 : 10, opacity: hoveredButton === "signup" ? 1 : 0 }}
+                  animate={{ x: hoveredButton === "go" ? 0 : 10, opacity: hoveredButton === "go" ? 1 : 0 }}
                   transition={{ duration: 0.2 }}
                     className="mr-2"
                   >
